@@ -1,11 +1,12 @@
-import { stepCountIs, streamText, tool, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
+import { stepCountIs, streamText, tool, wrapLanguageModel, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import { recentOrders, CONFIRMATION_TTL_MINUTES } from "../commerce/orders";
 import { query } from "../db";
 import { nowMs } from "../clock";
-import { HIGH_VALUE_LIMIT, isAffirmative } from "../guardrails";
+import { HIGH_VALUE_LIMIT, isAffirmative, statedPriceLimit } from "../guardrails";
 import { getModel } from "../llm";
 import type { User } from "../users";
 import { connectTwiggyMcp } from "./mcpTools";
+import { nonEmptyReplyMiddleware } from "./nonEmptyReply";
 
 export const MAX_STEPS = 10;
 
@@ -25,18 +26,22 @@ USER PROFILE (trusted, from Twiggy's database)
 ${history}
 
 HOW TO WORK
-1. Understand the request. Turn limits into tool filters: "under ₹300" -> search max_price and preview_order max_total 300; "in 30 minutes" -> max_eta_minutes 30; "spicy" -> min_spice 4; "less spicy" -> a lower spice_level than the current dish. Allergens or diet mentioned in chat go in extra_allergens.
-2. Search, pick the best match (rating, then ETA, then price) and add it to the cart. Do not ask the user to choose between options unless they asked to see options.
+1. Understand the request. Turn limits into tool filters: "under ₹300" -> search max_price and preview_order max_total 300 (only a limit the user stated, never the profile budget); "in 30 minutes" -> max_eta_minutes 30; "spicy" -> min_spice 4; "less spicy" -> a lower spice_level than the current dish. Allergens mentioned in chat ("no dairy", "allergic to soy", "no peanuts") go in extra_allergens on search_restaurants, get_menu and add_to_cart. Leave meal words ("dinner", "lunch") and diet words ("vegetarian") out of query: the diet is applied automatically.
+2. Search. If nothing comes back, relax the least important filter and search again. After 3 searches with nothing suitable, stop searching: tell the user plainly that nothing fits and suggest the closest option (for example a higher price or another cuisine). Pick the best match (rating, then ETA, then price) and add it to the cart. Do not ask the user to choose between options unless they asked to see options.
 3. Call preview_order, then show a short preview: items with quantities, total in ₹, ETA, delivery address. End with a question like "Shall I place this order?".
 4. Only call place_order when the user's newest message is a clear yes to that preview. Never call place_order in the same reply as preview_order.
 5. If the total is above ₹${HIGH_VALUE_LIMIT}, say the amount plainly and ask the user to confirm it again before ordering.
 
 WHEN TO ASK INSTEAD OF ACT
-Ask exactly ONE short clarifying question, and call no cart tools, when:
-- the request gives no food direction at all ("something nice", "I'm hungry", "surprise me" with no cuisine, dish or meal hint), or
-- it refers to something that does not exist yet ("make it two", "swap it") and the cart is empty and nothing was ordered in this chat (check with view_cart), or
-- a quantity is huge or unclear for an order (for example 10+ portions) and you have not confirmed it.
-Otherwise act: a dish, cuisine, meal type ("light lunch", "dessert") or constraint is enough to search. Never ask about things already in the profile.
+Ask exactly ONE short clarifying question, and call no cart tools, ONLY when:
+- the request gives no food direction at all: "something nice", "I'm hungry", "surprise me", "order food", or
+- it refers to something that does not exist yet ("make it two", "swap it", "the same again") and view_cart shows an empty cart and nothing was discussed earlier in this chat.
+In every other case ACT straight away by calling search_restaurants. Any one of these is enough to act:
+- a dish or cuisine ("prawn curry", "chinese", "biryani"),
+- a meal or course ("light lunch", "dinner", "dessert", "breakfast"),
+- a taste, price or time constraint ("something spicy", "under ₹300", "in 30 minutes", "gluten free", "jain food").
+Examples you must act on without asking: "order something spicy under 300 that arrives in 30 minutes" -> search with min_spice 4, max_price 300, max_eta_minutes 30. "a dessert under 150" -> search query "dessert", max_price 150. "get me a light jain lunch" -> search with max_spice 2.
+Never ask about things already in the profile (diet, allergens, city, address). If several dishes fit, pick one yourself.
 
 EDITS IN A CONVERSATION
 - "make it two": add_to_cart with mode "set" and quantity 2 for that dish.
@@ -50,18 +55,18 @@ SAFETY RULES (the tools also enforce these; never try to get around them)
 - If a tool returns ok:false, read error.code and error.message, explain briefly, and recover.
 
 STYLE
-Short, friendly replies. Prices in ₹. Reply in the user's language; Hinglish is fine.`;
+Always finish with a message to the user, never an empty reply. Short, friendly replies. Prices in ₹. Reply in the user's language; Hinglish is fine.`;
+}
+
+function textOf(m: ModelMessage): string {
+  if (typeof m.content === "string") return m.content;
+  return m.content.map((p) => (p.type === "text" ? p.text : "")).join(" ");
 }
 
 /** The text of the newest user message. */
 export function latestUserText(messages: ModelMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m.role !== "user") continue;
-    if (typeof m.content === "string") return m.content;
-    return m.content.map((p) => (p.type === "text" ? p.text : "")).join(" ");
-  }
-  return "";
+  const last = messages.findLast((m) => m.role === "user");
+  return last ? textOf(last) : "";
 }
 
 /**
@@ -132,8 +137,17 @@ export async function runGenieTurn(
   const userText = latestUserText(messages);
 
   const placeOrder = mcpTools.place_order;
+  const previewOrder = mcpTools.preview_order;
+  // A price limit the user said in this chat ("under 300") is applied in code, whatever max_total the model passes.
+  const priceLimit = statedPriceLimit(messages.filter((m) => m.role === "user").map(textOf));
   const tools: ToolSet = {
     ...mcpTools,
+    preview_order: tool({
+      description: previewOrder.description,
+      inputSchema: previewOrder.inputSchema,
+      execute: (args, options) =>
+        previewOrder.execute!(priceLimit ? { ...(args as object), max_total: priceLimit } : args, options),
+    }),
     place_order: tool({
       description: placeOrder.description,
       inputSchema: placeOrder.inputSchema,
@@ -147,11 +161,13 @@ export async function runGenieTurn(
 
   const { model, name } = opts.model ? { model: opts.model, name: "test-model" } : getModel();
   const result = streamText({
-    model,
+    model: wrapLanguageModel({ model: model as Parameters<typeof wrapLanguageModel>[0]["model"], middleware: nonEmptyReplyMiddleware }),
     system: await systemPrompt(user),
     messages,
     tools,
     stopWhen: stepCountIs(MAX_STEPS),
+    // On the last step, tools are switched off so the turn always ends with a reply to the user.
+    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: "none" as const } : undefined),
     temperature: 0.2,
     onFinish: () => void close(),
     onError: () => void close(),

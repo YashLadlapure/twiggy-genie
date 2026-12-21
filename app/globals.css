@@ -57,6 +57,11 @@ pre { background: #1f1a17; color: #f8f1ea; padding: 0.9rem; border-radius: 10px;
 .msg { max-width: 760px; }
 .msg.user { align-self: flex-end; }
 .bubble { padding: 0.7rem 0.95rem; border-radius: 14px; white-space: pre-wrap; line-height: 1.45; }
+.bubble.md { white-space: normal; }
+.bubble.md > :first-child { margin-top: 0; }
+.bubble.md > :last-child { margin-bottom: 0; }
+.bubble.md p, .bubble.md ul, .bubble.md ol { margin: 0.4rem 0; }
+.bubble.md ul, .bubble.md ol { padding-left: 1.2rem; }
 .msg.user .bubble { background: var(--brand); color: #fff; border-bottom-right-radius: 4px; }
 .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
 .tool { font-size: 0.82rem; border: 1px dashed var(--line); border-radius: 10px; padding: 0.4rem 0.65rem; background: #fffdfa; margin: 0.35rem 0; }

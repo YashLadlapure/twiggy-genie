@@ -211,3 +211,29 @@ describe("order lifecycle", () => {
     await expect(cancelOrder(b, o.order_id)).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
 });
+
+describe("search query words", () => {
+  it("ignores words that match nothing in the catalogue instead of returning no results", async () => {
+    const user = await makeUser({ city: "Bengaluru", diet: "veg" });
+    const res = await searchRestaurants(user, { query: "vegetarian dinner", max_price: 350 });
+    expect(res.ignored_query_words).toEqual(["vegetarian", "dinner"]);
+    expect(res.result_count).toBeGreaterThan(0);
+    const dessert = await searchRestaurants(user, { query: "dessert" });
+    expect(dessert.ignored_query_words).toEqual([]);
+    expect(dessert.restaurants.every((r) => r.cuisine === "Desserts")).toBe(true);
+  });
+});
+
+describe("search ranking", () => {
+  it("prefers dishes whose own name has every query word", async () => {
+    const user = await makeUser({ city: "Chennai", diet: "nonveg" });
+    const res = await searchRestaurants(user, { query: "chicken biryani" });
+    expect(res.exact_dish_match).toBe(true);
+    const pune = await searchRestaurants(await makeUser({ city: "Pune", diet: "nonveg" }), { query: "chicken biryani" });
+    expect(pune.ignored_query_words).toEqual(["biryani"]); // Pune has no biryani at all
+    expect(pune.match_note).toContain("Nothing in Pune matches: biryani");
+    const names = res.restaurants.flatMap((r) => r.top_matching_dishes.map((d) => d.name.toLowerCase()));
+    expect(names.length).toBeGreaterThan(0);
+    expect(names.every((n) => n.includes("chicken") && n.includes("biryani"))).toBe(true);
+  });
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import Markdown from "react-markdown";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -44,7 +45,7 @@ export function ChatClient({ user }: { user: User }) {
   const [input, setInput] = useState("");
   const [cart, setCart] = useState<Cart | null>(null);
   const [orders, setOrders] = useState<string[]>([]);
-  const endRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const busy = status === "submitted" || status === "streaming";
 
   const send = useCallback(
@@ -73,7 +74,9 @@ export function ChatClient({ user }: { user: User }) {
   }, [finishedTools.length, refreshCart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" }); // newer browsers return a Promise here; don't return it
+    // Scroll only the message list; scrollIntoView would also scroll the page and hide the top bar.
+    const list = listRef.current;
+    if (list) list.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
   }, [messages, status]);
 
   // Read Genie's finished replies aloud when voice replies are on.
@@ -89,7 +92,7 @@ export function ChatClient({ user }: { user: User }) {
   return (
     <div className="chat-shell">
       <section className="chat-main">
-        <div className="messages">
+        <div className="messages" ref={listRef}>
           {messages.length === 0 && (
             <div className="msg assistant">
               <div className="bubble">
@@ -104,7 +107,6 @@ export function ChatClient({ user }: { user: User }) {
           ))}
           {status === "submitted" && <p className="typing">Genie is thinking…</p>}
           {error && <p className="error">{error.message || "Something went wrong. Please try again."}</p>}
-          <div ref={endRef} />
         </div>
         <div className="composer">
           {messages.length === 0 && (
@@ -174,8 +176,8 @@ function Message({ message, onConfirm, busy }: { message: UIMessage; onConfirm: 
       {message.parts.map((part, i) => {
         if (part.type === "text") {
           return part.text.trim() ? (
-            <div key={i} className="bubble">
-              {part.text}
+            <div key={i} className="bubble md">
+              <Markdown>{part.text}</Markdown>
             </div>
           ) : null;
         }

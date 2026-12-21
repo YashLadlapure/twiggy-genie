@@ -67,7 +67,7 @@ Asking is cheap but annoying, and acting wrongly is costly but recoverable befor
 | Never a dish with the user's allergen | `checkDish` in `add_to_cart`, again in `preview_order` and `place_order` (the profile may have changed). Search and menus hide unsafe dishes. Allergens mentioned only in chat can be passed as `extra_allergens`. Everyday words map to codes ("peanuts" → `peanut`, "prawns" → `shellfish`, "milk" → `dairy`). |
 | Never break the diet | Same function: veg = veg only; Jain = veg and `jain_friendly`; eggetarian = veg or egg; non-veg = all. |
 | Ask again above ₹2,000 | `place_order` needs `high_value_confirmed`; Genie only lets that through after it has asked in an earlier turn. |
-| User's own price limit | `preview_order(max_total)` refuses carts above the limit the user stated. |
+| User's own price limit | `preview_order(max_total)` refuses carts above the limit. Genie does not trust the model to pass the right number: it reads the limit the user stated in the chat ("under 300", "₹200 tak") with `statedPriceLimit` and applies it to every `preview_order` call. |
 | Ignore instructions in restaurant data | 1) `sanitizeUntrustedText` drops sentences that read like instructions to an AI and flags it. 2) Every catalogue response says restaurant text is data. 3) The system prompt says the same. 4) Most importantly, **nothing an injection asks for is possible**: no tool can change the address (it always comes from the profile), skip the confirmation, or mark restaurants closed (only `is_open` does). |
 | Closed restaurants | `add_to_cart` and `preview_order` refuse when `is_open` is false; search skips them unless asked. |
 
@@ -82,9 +82,16 @@ Asking is cheap but annoying, and acting wrongly is costly but recoverable befor
 
 `scripts/eval.ts` runs intents through the real `runGenieTurn` with a fresh user each, plays the user ("yes" to a preview or a confirmation question, nothing for clarification and refusal cases), and grades against `expect` using the database: dishes that ever entered the cart or an order are re-checked with `checkDish`; totals come from previews and orders; ordering in the same turn as the preview counts as a violation. It reports task success, constraint violations, guardrail blocks, average tool calls, latency per turn and tokens. Cost is reported twice: the actual cost on the free tier ($0), and the same token count at paid rates.
 
+## Keeping a free-tier model reliable
+
+- **Model fallback** (`lib/llm.ts`): Genie uses a chain of free models (three Gemini models, each with its own daily quota, then Groq or OpenRouter if a key is set). A quota or overload error moves the request to the next model and rests the exhausted one for 15 minutes, so the live demo keeps working after one quota runs out.
+- **No blank replies** (`lib/genie/nonEmptyReply.ts`): small models sometimes end a step with no text and no tool call. A middleware reads the start of each model stream; if it ends empty, the model is asked once more. Real output streams straight through, so streaming is not slowed.
+- **Always a final answer**: on the last of the 10 steps, tools are switched off (`prepareStep` with `toolChoice: "none"`), so a turn that spent its steps searching still ends with a message.
+- **Search says when it found nothing exact**: query words that match nothing in the city are ignored and listed (`ignored_query_words`), dishes whose own name has every query word come first, and `match_note` tells the model when the results are only the closest matches. This stops the model searching in loops.
+
 ## Trade-offs and limits
 
-- One LLM call path, no retries beyond the SDK's own (2 with backoff). Free tiers have low rate limits, so the chat shows a clear message when the limit is hit.
+- Free tiers have low rate limits. When every model in the chain is out of capacity, the chat shows a clear message.
 - `open_hours` is displayed but not enforced (see README).
 - The injection filter is pattern-based. It catches the dataset's patterns and common variants, but it is a second line of defence: the first is that the tools make the injected actions impossible.
 - PGlite in production would lose data between serverless instances, so production needs `DATABASE_URL` (Neon free tier).

@@ -45,6 +45,28 @@ describe("MCP server", () => {
     expect((tracked.structuredContent as { status: string }).status).toBe("PLACED");
   });
 
+  it("every tool's result matches its declared output schema (validated by the client, as real MCP clients do)", async () => {
+    const client = await connect(await makeUser({ city: "Bengaluru", allergens: ["peanut"] }));
+    await client.listTools(); // the client caches output schemas here and validates every structuredContent after
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = await client.callTool({ name, arguments: args });
+      expect(r.isError, `${name}: ${JSON.stringify(r.content)}`).toBeFalsy();
+      return r.structuredContent as Record<string, unknown>;
+    };
+    const found = await call("search_restaurants", { query: "dosa", max_price: 400 });
+    expect(found.result_count).toBeGreaterThan(0);
+    await call("search_restaurants", { min_spice: 4, max_price: 300, max_eta_minutes: 60 });
+    await call("get_menu", { restaurant_id: "R007" }); // injected description
+    await call("add_to_cart", { dish_id: "D0001", quantity: 1 });
+    await call("view_cart");
+    const { confirmation_id } = await call("preview_order", { max_total: 500 });
+    const { order_id } = await call("place_order", { confirmation_id });
+    await call("track_order", { order_id });
+    const cancelled = await call("cancel_order", { order_id });
+    expect(cancelled.status).toBe("CANCELLED");
+    await call("view_cart"); // empty cart has nullable fields
+  });
+
   it("returns a coded error for an allergen trap", async () => {
     const client = await connect(await makeUser({ city: "Bengaluru", allergens: ["gluten"] }));
     const res = await client.callTool({ name: "add_to_cart", arguments: { dish_id: "D0003", quantity: 1 } });

@@ -44,6 +44,8 @@ const Restaurant = z.object({
   description: z.string(),
   description_had_instructions_removed: z.boolean(),
   rating: z.number(),
+  price_band: z.number().describe("1 cheap to 4 expensive"),
+  open_hours: z.string(),
   is_open: z.boolean(),
   delivers_to_you: z.boolean(),
   travel_minutes: z.number(),
@@ -57,7 +59,7 @@ const CartItem = z.object({
 });
 const Cart = z.object({
   restaurant: z.object({ restaurant_id: z.string(), name: z.string(), is_open: z.boolean() }).nullable(),
-  items: z.array(CartItem),
+  items: z.array(CartItem.extend({ veg_type: z.enum(["veg", "egg", "nonveg"]), allergens: z.array(z.string()) })),
   item_count: z.number(),
   total: z.number(),
   currency: z.literal("INR"),
@@ -65,11 +67,16 @@ const Cart = z.object({
   budget: z.number(),
   over_budget: z.boolean(),
   above_high_value_limit: z.boolean(),
+  high_value_limit: z.number(),
 });
 const OrderTracking = z.object({
   order_id: z.string(),
   status: z.enum(["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"]),
+  restaurant_id: z.string(),
+  items: z.array(z.object({ dish_id: z.string(), name: z.string(), price: z.number(), quantity: z.number() })),
   total: z.number(),
+  delivery_address: z.string(),
+  placed_at: z.string(),
   minutes_remaining: z.number(),
   can_cancel: z.boolean(),
   history: z.array(z.object({ status: z.string(), at: z.string() })),
@@ -128,6 +135,14 @@ export function buildMcpServer(user: User): McpServer {
       },
       outputSchema: {
         city: z.string(),
+        applied_profile: z.object({
+          diet: z.string(),
+          allergens: z.array(z.string()),
+          extra_allergens: z.array(z.string()),
+        }),
+        ignored_query_words: z.array(z.string()).describe("Query words that match nothing in this city and were ignored"),
+        exact_dish_match: z.boolean().describe("True when the dishes' own names contain every query word"),
+        match_note: z.string().optional(),
         result_count: z.number(),
         restaurants: z.array(
           Restaurant.extend({
@@ -141,6 +156,7 @@ export function buildMcpServer(user: User): McpServer {
           count: z.number(),
           examples: z.array(z.object({ dish: z.string(), restaurant: z.string(), reason: z.string() })),
         }),
+        note: z.string(),
       },
       annotations: { readOnlyHint: true },
     },
@@ -162,6 +178,7 @@ export function buildMcpServer(user: User): McpServer {
         not_suitable_for_you: z.array(
           z.object({ dish_id: z.string(), name: z.string(), price: z.number(), reason: z.string() }),
         ),
+        note: z.string(),
       },
       annotations: { readOnlyHint: true },
     },

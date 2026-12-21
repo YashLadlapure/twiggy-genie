@@ -7,3 +7,4 @@ node_modules
 next-env.d.ts
 dataset-src
 .vercel
+evals/run.log

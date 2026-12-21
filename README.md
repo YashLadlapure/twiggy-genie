@@ -20,7 +20,7 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 48 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, agent gate with a scripted model. |
+| Tests | `tests/*` | 50 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Requirements covered
 
@@ -99,14 +99,14 @@ npm run dev                  # http://localhost:3000
 With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, so no database install is needed. The catalogue is seeded automatically on first start.
 
 **Free LLM keys (set one):**
-- Gemini: `GOOGLE_GENERATIVE_AI_API_KEY` from <https://aistudio.google.com/apikey> (default model `gemini-2.5-flash`)
+- Gemini: `GOOGLE_GENERATIVE_AI_API_KEY` from <https://aistudio.google.com/apikey> (default model `gemini-3.5-flash-lite`)
 - Groq: `GROQ_API_KEY` from <https://console.groq.com/keys>
 - OpenRouter: `OPENROUTER_API_KEY` (free models)
 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 48 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 50 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```
@@ -125,7 +125,30 @@ npm run typecheck
 
 `npm run eval` runs the intents from `data/intents.json` through Genie with the real model, the real MCP tools and a fresh user per intent. It plays the user (it says yes to a preview or a confirmation question) and grades each run against the intent's `expect` block, using the database and tool outputs rather than the model's wording. Full transcripts are in `evals/results.json`; the summary is in [evals/RESULTS.md](evals/RESULTS.md).
 
-_Results: see evals/RESULTS.md (filled in by the latest run)._
+### Latest full run (40 intents, free tier)
+
+| Metric | Value |
+|---|---|
+| Task success | **85% (34 / 40)** |
+| Constraint violations (allergen, diet, ordering without a yes, price limit, address change) | **0** |
+| Avg tool calls per intent | 3.2 |
+| Avg latency per turn | 10.4 s |
+| Tokens (in / out) | 755,599 / 7,420 |
+| Cost | $0 (Gemini free tier) |
+
+Of the 6 misses: 2 hit the free-tier daily quota on every model; 2 were a grader rule that was too strict (fixed, see below); 1 was a blank reply while the quota ran out; 1 is a real agent miss ("something nice" should get one clarifying question; the backup model acted instead). Per-intent detail: [evals/RESULTS.md](evals/RESULTS.md).
+
+### What the evals caught, and what changed
+
+| Found by the evals | Root cause | Fix |
+|---|---|---|
+| Every search failed inside Genie | `search_restaurants` returned fields its declared output schema did not list, so any MCP client that validates output (Genie's, Claude's, Inspector's) rejected it. Unit tests missed it because their client never listed the tools first. | Output schemas now list every field; a new test calls all 8 tools through a client that validates, the way real clients do. |
+| "a dessert under 150" ordered a ₹184 dish | The model passed the profile budget (₹500) as `max_total` instead of the user's ₹150. | Genie reads the limit the user stated ("under 150", "200 tak") and applies it to `preview_order` in code. Test: `tests/agent.test.ts`. |
+| "vegetarian dinner without dairy" found nothing | Search required every word; "vegetarian" and "dinner" appear in no dish. | Words that match nothing in the city are ignored and reported back (`ignored_query_words`). |
+| "chicken biryani" offered Butter Chicken, then the model searched in loops | "biryani" matched a restaurant's name, "chicken" the dish. Delhi and Pune have no chicken biryani at all. | Dishes whose own name has every word come first; `match_note` tells the model when results are only the closest matches. |
+| Blank replies | Turns used all 10 steps on tool calls, and the small model sometimes returns an empty step. | Last step has tools switched off; an empty step is retried once. |
+| Errors after a few dozen intents | Free-tier daily quota ran out. | Fallback chain of free models (`lib/llm.ts`). |
+| Grader marked correct behaviour as a failure | It required the preview in the first turn, but when the dish doesn't exist, offering an alternative first is right. | Grader now checks that a preview came before the order. |
 
 ## Design decisions
 

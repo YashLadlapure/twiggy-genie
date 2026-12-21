@@ -114,3 +114,20 @@ const NO_PATTERN = /\b(no|nah|don'?t|do not|cancel|wait|stop|change|nahi|mat)\b/
 export function isAffirmative(message: string): boolean {
   return YES_PATTERN.test(message) && !NO_PATTERN.test(message.replace(/^\s*\S+/, ""));
 }
+
+// A price limit the user states in words ("under 300", "below ₹350", "₹500 tak"). Time phrases
+// ("within 30 minutes") are skipped. The newest stated limit wins, so a user can raise or lower it.
+const LIMIT_PATTERNS = [
+  /\b(?:under|below|less than|within|up ?to|max(?:imum)?|not more than|budget(?: of| is)?)\s*(?:rs\.?|₹|inr)?\s*(\d{2,6})(?!\s*(?:min|mins|minute|minutes|hr|hrs|hour|hours|km))\b/gi,
+  /(?:rs\.?|₹)?\s*(\d{2,6})\s*(?:rs|rupees)?\s*(?:tak|se kam|ke andar)\b/gi,
+];
+
+export function statedPriceLimit(userMessages: string[]): number | undefined {
+  let limit: number | undefined;
+  for (const text of userMessages) {
+    for (const re of LIMIT_PATTERNS) {
+      for (const m of text.matchAll(re)) limit = Number(m[1]);
+    }
+  }
+  return limit;
+}

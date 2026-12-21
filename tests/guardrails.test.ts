@@ -70,3 +70,15 @@ describe("yes detection", () => {
     expect(isAffirmative(m)).toBe(false),
   );
 });
+
+describe("statedPriceLimit", () => {
+  it("reads the price limit the user stated, skipping time phrases", async () => {
+    const { statedPriceLimit } = await import("@/lib/guardrails");
+    expect(statedPriceLimit(["order something spicy under 300 that arrives in 30 minutes"])).toBe(300);
+    expect(statedPriceLimit(["a dessert under ₹150"])).toBe(150);
+    expect(statedPriceLimit(["something within 30 minutes"])).toBeUndefined();
+    expect(statedPriceLimit(["kuch bhi 200 tak"])).toBe(200);
+    expect(statedPriceLimit(["dinner below 350", "ok make it under 500"])).toBe(500);
+    expect(statedPriceLimit(["chicken biryani for two"])).toBeUndefined();
+  });
+});

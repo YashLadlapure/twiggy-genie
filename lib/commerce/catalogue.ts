@@ -117,7 +117,19 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
   const byRestaurant = new Map<string, DishRow[]>();
   for (const d of dishes) byRestaurant.set(d.restaurant_id, [...(byRestaurant.get(d.restaurant_id) ?? []), d]);
 
-  const qWords = f.query ? words(f.query) : [];
+  // A word that appears nowhere in this city's dishes, cuisines or restaurant names ("dinner", "vegetarian")
+  // cannot narrow anything down, so it is ignored instead of returning no results. The diet is enforced anyway.
+  const vocabulary = dishes
+    .map((d) => d.name)
+    .concat(restaurants.flatMap((r) => [r.cuisine, r.name]))
+    .join(" ")
+    .toLowerCase();
+  const allWords = f.query ? words(f.query) : [];
+  const qWords = allWords.filter((w) => vocabulary.includes(w));
+  const ignoredWords = allWords.filter((w) => !vocabulary.includes(w));
+  // When some dish has every query word in its own name ("chicken biryani"), only such dishes count, so a
+  // Butter Chicken at a place called "Biryani Hub" is not offered. Otherwise cuisine and restaurant names count too.
+  const nameOnly = qWords.length > 0 && dishes.some((d) => qWords.every((w) => d.name.toLowerCase().includes(w)));
   const dishFiltered =
     qWords.length > 0 ||
     f.max_price !== undefined ||
@@ -139,7 +151,7 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
     for (const d of byRestaurant.get(r.id) ?? []) {
       // Every search word must appear in the dish name, the cuisine or the restaurant name,
       // so "paneer biryani" finds Paneer Biryani at a biryani place, not its Chicken 65.
-      const haystack = `${d.name} ${r.cuisine} ${r.name}`.toLowerCase();
+      const haystack = (nameOnly ? d.name : `${d.name} ${r.cuisine} ${r.name}`).toLowerCase();
       if (!qWords.every((w) => haystack.includes(w))) continue;
       const safety = checkDish(user, d, f.extra_allergens);
       if (!safety.ok) {
@@ -164,7 +176,7 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
       ...restaurantView(r, user),
       eta_minutes: Number.isFinite(fastest) ? etaMinutes(fastest, travel) : null,
       matching_dish_count: matching.length,
-      top_matching_dishes: matching.slice(0, 5).map((d) => dishView(d, travel)),
+      top_matching_dishes: matching.slice(0, 3).map((d) => dishView(d, travel)),
     });
   }
 
@@ -175,10 +187,20 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
     return b.rating - a.rating;
   });
 
-  const limit = Math.min(Math.max(f.limit ?? 8, 1), 20);
+  const limit = Math.min(Math.max(f.limit ?? 5, 1), 20);
   return {
     city: user.city,
     applied_profile: { diet: user.diet, allergens: user.allergens, extra_allergens: f.extra_allergens ?? [] },
+    ignored_query_words: ignoredWords,
+    exact_dish_match: nameOnly,
+    ...(ignoredWords.length > 0 || (qWords.length > 0 && !nameOnly)
+      ? {
+          match_note:
+            (ignoredWords.length > 0 ? `Nothing in ${user.city} matches: ${ignoredWords.join(", ")}. ` : "") +
+            (qWords.length > 0 && !nameOnly ? `No dish is named with all of: ${qWords.join(", ")}. ` : "") +
+            "These are the closest matches. Tell the user and offer the best one as an alternative instead of searching again.",
+        }
+      : {}),
     result_count: results.length,
     restaurants: results.slice(0, limit),
     closed_restaurants_skipped: closedSkipped,

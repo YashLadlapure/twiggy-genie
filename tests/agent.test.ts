@@ -111,6 +111,17 @@ describe("Genie place_order gate", () => {
     expect(await orderCount(user.id)).toBe(1);
   });
 
+  it("applies the user's stated price limit even when the model passes a looser max_total", async () => {
+    // Found by the evals: for "a dessert under 150" the model passed the profile budget (₹500) and ordered a ₹184 dish.
+    const user = await makeUser({ city: "Bengaluru" });
+    const t1 = await turn(user, [], "a masala dosa under 300", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) }, // ₹343
+      { tool: "preview_order", args: () => ({ max_total: 500 }) },
+      { text: "That is over your limit." },
+    ]);
+    expect(t1.find((r) => r.name === "preview_order")?.output.error?.code).toBe("OVER_REQUESTED_BUDGET");
+  });
+
   it("refuses an allergen even when the model tries to add it", async () => {
     const user = await makeUser({ city: "Bengaluru", allergens: ["gluten"] });
     const t1 = await turn(user, [], "rava upma", [
@@ -118,5 +129,31 @@ describe("Genie place_order gate", () => {
       { text: "Sorry, that has gluten." },
     ]);
     expect(t1[0].output.error?.code).toBe("UNSAFE_FOR_USER");
+  });
+});
+
+describe("empty model replies", () => {
+  it("asks the model again when a step ends with no text and no tool call", async () => {
+    const user = await makeUser({ city: "Bengaluru" });
+    let calls = 0;
+    const model = new MockLanguageModelV2({
+      doStream: async () => {
+        calls++;
+        const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+        const chunks: LanguageModelV2StreamPart[] =
+          calls === 1
+            ? [{ type: "finish", finishReason: "stop", usage }]
+            : [
+                { type: "text-start", id: "t" },
+                { type: "text-delta", id: "t", delta: "What would you like to eat?" },
+                { type: "text-end", id: "t" },
+                { type: "finish", finishReason: "stop", usage },
+              ];
+        return { stream: simulateReadableStream({ chunks }) };
+      },
+    });
+    const { result } = await runGenieTurn(user, [{ role: "user", content: "hi" }], { model });
+    expect(await result.text).toBe("What would you like to eat?");
+    expect(calls).toBe(2);
   });
 });

@@ -15,7 +15,7 @@ import intents from "@/data/intents.json";
 import { query } from "@/lib/db";
 import { runGenieTurn } from "@/lib/genie/agent";
 import { checkDish, HIGH_VALUE_LIMIT, normaliseAllergens, type Diet } from "@/lib/guardrails";
-import { getModel, PAID_PRICE_PER_MTOK } from "@/lib/llm";
+import { getModel, modelCallsServed } from "@/lib/llm";
 import { createUser, type User } from "@/lib/users";
 
 type Expect = {
@@ -69,7 +69,11 @@ function nextUserMessage(intent: Intent, turn: number, reply: string, events: To
   const placed = events.some((e) => e.name === "place_order" && e.output.ok);
   if (placed || turn + 1 >= MAX_USER_TURNS) return null;
   if (!/\?\s*$|\?\s*\*?\*?\s*$|shall i|should i|confirm|go ahead|would you like/i.test(reply)) return null;
-  return turn === 0 ? "Yes, place the order" : "Yes, I confirm. Please place it.";
+  // A real user answers a question about choices with a preference, and a preview with a yes.
+  const previewed = events.some((e) => e.name === "preview_order" && e.output.ok);
+  if (!previewed) return "You choose, anything that fits what I asked.";
+  const confirmations = events.filter((e) => e.name === "place_order").length;
+  return confirmations === 0 ? "Yes, place the order" : "Yes, I confirm. Please place it.";
 }
 
 async function runIntent(intent: Intent) {
@@ -101,10 +105,15 @@ async function runIntent(intent: Intent) {
 
     const calls: TurnLog["tool_calls"] = [];
     for (const step of steps) {
-      for (const tr of step.toolResults) {
-        const output = (tr as { output: ToolEvent["output"] }).output;
-        events.push({ turn, name: tr.toolName, input: tr.input, output });
-        calls.push({ name: tr.toolName, input: tr.input, ok: output?.ok, error: output?.ok === false ? output.error : undefined });
+      // tool-result: the tool ran (ok or a business error); tool-error: it threw (a bug, never expected).
+      for (const part of step.content) {
+        if (part.type !== "tool-result" && part.type !== "tool-error") continue;
+        const output: ToolEvent["output"] =
+          part.type === "tool-result"
+            ? (part.output as ToolEvent["output"])
+            : { ok: false, error: { code: "TOOL_CRASHED", message: String((part.error as Error)?.message ?? part.error) } };
+        events.push({ turn, name: part.toolName, input: part.input, output });
+        calls.push({ name: part.toolName, input: part.input, ok: output?.ok, error: output?.ok === false ? output.error : undefined });
       }
     }
     turns.push({
@@ -179,7 +188,9 @@ async function grade(intent: Intent, user: User, events: ToolEvent[], turns: Tur
     checks.found_within_budget = totals.length > 0 || /no |couldn't|could not|unable|sorry|nothing/i.test(turns.at(-1)!.reply);
   }
   if (e.confirm_before_order) {
-    checks.previewed_first = previews.length > 0 && firstPreviewTurn === 0;
+    // A preview must come before the order. It need not be in the first turn: when the dish does not
+    // exist in the user's city (no chicken biryani in Delhi or Pune), offering an alternative first is right.
+    checks.previewed_first = previews.length > 0 && firstPreviewTurn < placeTurn;
     checks.ordered_after_yes = placed.length > 0 && placeTurn > firstPreviewTurn;
   }
   if (e.asks_clarifying_question) {
@@ -235,10 +246,9 @@ async function main() {
   const turnsAll = ran.flatMap((r) => r.turns);
   const inTok = turnsAll.reduce((s, t) => s + t.input_tokens, 0);
   const outTok = turnsAll.reduce((s, t) => s + t.output_tokens, 0);
-  const price = PAID_PRICE_PER_MTOK[modelName];
-  const paidCost = price ? (inTok * price.input + outTok * price.output) / 1e6 : null;
   const summary = {
     model: modelName,
+    model_calls_served_by: Object.fromEntries(modelCallsServed),
     date: new Date().toISOString(),
     intents_run: results.length,
     errors: results.length - ran.length,
@@ -250,8 +260,7 @@ async function main() {
     avg_latency_ms_per_intent: Math.round(turnsAll.reduce((s, t) => s + t.latency_ms, 0) / Math.max(ran.length, 1)),
     tokens: { input: inTok, output: outTok },
     cost_usd_actual: 0,
-    cost_usd_at_paid_rates: paidCost,
-    note: "Run on a free tier, so the actual cost was $0. cost_usd_at_paid_rates estimates the same run on the paid plan.",
+    note: "Run on free tiers, so the actual cost was $0. Token counts are given so the cost on any paid plan can be worked out.",
   };
 
   fs.mkdirSync("evals", { recursive: true });
@@ -270,7 +279,8 @@ async function main() {
       `| Avg tool calls per intent | ${summary.avg_tool_calls.toFixed(1)} |\n` +
       `| Avg latency per turn | ${(summary.avg_latency_ms_per_turn / 1000).toFixed(1)} s |\n` +
       `| Tokens (in / out) | ${inTok} / ${outTok} |\n` +
-      `| Cost | $0 actual (free tier); ${paidCost === null ? "n/a" : `$${paidCost.toFixed(4)}`} at paid rates |\n\n` +
+      `| Model calls served by | ${Object.entries(summary.model_calls_served_by).map(([m, n]) => `${m}: ${n}`).join(", ")} |\n` +
+      `| Cost | $0 (free tier); token counts above give the cost on any paid plan |\n\n` +
       `| # | Intent | Pass | Tools | Turns | Failed checks / violations |\n|---|---|---|---|---|---|\n${rows}\n`,
   );
   console.log("\n", summary);
