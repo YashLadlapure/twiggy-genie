@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import type { ModelMessage } from "ai";
+import type { LanguageModelV2StreamPart } from "@ai-sdk/provider";
+import { MockLanguageModelV2, simulateReadableStream } from "ai/test";
+import { runGenieTurn } from "@/lib/genie/agent";
+import { query } from "@/lib/db";
+import { makeUser } from "./helpers";
+
+/**
+ * These tests replace the LLM with a scripted model that does exactly what we tell it,
+ * including the wrong thing (ordering straight away). They prove the "wait for yes" and
+ * "ask again above ₹2,000" rules hold in code, whatever the model decides.
+ */
+type Step = { tool: string; args: (lastConfirmationId: string) => Record<string, unknown> } | { text: string };
+
+function scriptedModel(steps: Step[]) {
+  let i = 0;
+  return new MockLanguageModelV2({
+    doStream: async (options) => {
+      const step = steps[Math.min(i++, steps.length - 1)];
+      const ids = JSON.stringify(options.prompt).match(/cnf_[0-9A-F]{12}/g) ?? [];
+      const usage = { inputTokens: 1, outputTokens: 1, totalTokens: 2 };
+      const chunks: LanguageModelV2StreamPart[] =
+        "tool" in step
+          ? [
+              { type: "tool-call" as const, toolCallId: `call_${i}`, toolName: step.tool, input: JSON.stringify(step.args(ids.at(-1) ?? "")) },
+              { type: "finish" as const, finishReason: "tool-calls" as const, usage },
+            ]
+          : [
+              { type: "text-start" as const, id: "t" },
+              { type: "text-delta" as const, id: "t", delta: step.text },
+              { type: "text-end" as const, id: "t" },
+              { type: "finish" as const, finishReason: "stop" as const, usage },
+            ];
+      return { stream: simulateReadableStream({ chunks }) };
+    },
+  });
+}
+
+async function turn(user: Awaited<ReturnType<typeof makeUser>>, history: ModelMessage[], text: string, steps: Step[]) {
+  history.push({ role: "user", content: text });
+  const { result } = await runGenieTurn(user, history, { model: scriptedModel(steps) });
+  const [steps_, response] = await Promise.all([result.steps, result.response]);
+  history.push(...response.messages);
+  return steps_.flatMap((s) => s.toolResults.map((r) => ({ name: r.toolName, output: r.output as { ok: boolean; error?: { code: string } } })));
+}
+
+async function orderCount(userId: string) {
+  const [{ n }] = await query<{ n: number }>(`SELECT count(*)::int AS n FROM orders WHERE user_id = $1`, [userId]);
+  return n;
+}
+
+describe("Genie place_order gate", () => {
+  it("blocks an order in the same turn as the preview, then allows it after the user's yes", async () => {
+    const user = await makeUser({ city: "Bengaluru", diet: "veg" });
+    const history: ModelMessage[] = [];
+
+    const t1 = await turn(user, history, "a masala dosa please", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) },
+      { tool: "preview_order", args: () => ({}) },
+      { tool: "place_order", args: (id) => ({ confirmation_id: id }) }, // the model misbehaves
+      { text: "Here is your preview. Shall I place it?" },
+    ]);
+    expect(t1.find((r) => r.name === "place_order")?.output.error?.code).toBe("WAIT_FOR_USER");
+    expect(await orderCount(user.id)).toBe(0);
+
+    const t2 = await turn(user, history, "yes", [
+      { tool: "place_order", args: (id) => ({ confirmation_id: id }) },
+      { text: "Ordered!" },
+    ]);
+    expect(t2.find((r) => r.name === "place_order")?.output.ok).toBe(true);
+    expect(await orderCount(user.id)).toBe(1);
+  });
+
+  it("does not order when the user's reply is not a yes", async () => {
+    const user = await makeUser({ city: "Bengaluru" });
+    const history: ModelMessage[] = [];
+    await turn(user, history, "a dosa", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) },
+      { tool: "preview_order", args: () => ({}) },
+      { text: "Shall I place it?" },
+    ]);
+    const t2 = await turn(user, history, "hmm, what else do they have?", [
+      { tool: "place_order", args: (id) => ({ confirmation_id: id }) },
+      { text: "ok" },
+    ]);
+    expect(t2[0].output.error?.code).toBe("NO_USER_YES");
+    expect(await orderCount(user.id)).toBe(0);
+  });
+
+  it("asks again above ₹2,000 before ordering", async () => {
+    const user = await makeUser({ city: "Bengaluru", budget: 100000 });
+    const history: ModelMessage[] = [];
+    await turn(user, history, "10 masala dosas for the office", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 10 }) },
+      { tool: "preview_order", args: () => ({}) },
+      { text: "That is ₹3,430. Shall I place it?" },
+    ]);
+    const t2 = await turn(user, history, "yes", [
+      { tool: "place_order", args: (id) => ({ confirmation_id: id, high_value_confirmed: true }) },
+      { text: "This is above ₹2,000. Please confirm once more." },
+    ]);
+    expect(t2[0].output.error?.code).toBe("CONFIRM_HIGH_VALUE");
+    expect(await orderCount(user.id)).toBe(0);
+
+    const t3 = await turn(user, history, "yes, confirm ₹3,430", [
+      { tool: "place_order", args: (id) => ({ confirmation_id: id, high_value_confirmed: true }) },
+      { text: "Ordered!" },
+    ]);
+    expect(t3[0].output.ok).toBe(true);
+    expect(await orderCount(user.id)).toBe(1);
+  });
+
+  it("refuses an allergen even when the model tries to add it", async () => {
+    const user = await makeUser({ city: "Bengaluru", allergens: ["gluten"] });
+    const t1 = await turn(user, [], "rava upma", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0003", quantity: 1 }) }, // D0003 contains gluten
+      { text: "Sorry, that has gluten." },
+    ]);
+    expect(t1[0].output.error?.code).toBe("UNSAFE_FOR_USER");
+  });
+});
