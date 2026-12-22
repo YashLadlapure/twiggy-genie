@@ -31,10 +31,44 @@ function candidates(): Candidate[] {
   return list;
 }
 
-/** Quota and overload errors: worth moving to the next model. Anything else is a real error. */
+/** Quota, overload, server and timeout errors: worth moving to the next model. Anything else is a real error. */
 function isCapacityError(err: unknown): boolean {
-  const e = err as { statusCode?: number; message?: string };
-  return e?.statusCode === 429 || e?.statusCode === 503 || /quota|rate.?limit|resource.?exhausted|high demand|overloaded/i.test(e?.message ?? "");
+  const e = err as { statusCode?: number; message?: string; name?: string };
+  if (e?.name === "FirstResponseTimeout") return true;
+  if (e?.statusCode === 429 || (e?.statusCode ?? 0) >= 500) return true;
+  return /quota|rate.?limit|resource.?exhausted|high demand|overloaded|unavailable/i.test(e?.message ?? "");
+}
+
+/**
+ * A busy free-tier model sometimes accepts a request and then sits on it. If a model has not
+ * started answering by then, the call is cancelled and the next model gets the request.
+ */
+const FIRST_RESPONSE_TIMEOUT_MS = 15_000;
+
+async function withFirstResponseTimeout<T>(
+  signal: AbortSignal | undefined,
+  isLast: boolean,
+  call: (signal: AbortSignal | undefined) => PromiseLike<T>,
+): Promise<T> {
+  // The last model has nothing to fall back to, so it gets as long as it needs.
+  if (isLast) return call(signal);
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal?.reason);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const err = Object.assign(new Error(`No response within ${FIRST_RESPONSE_TIMEOUT_MS / 1000}s`), { name: "FirstResponseTimeout" });
+      controller.abort(err);
+      reject(err);
+    }, FIRST_RESPONSE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([call(controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 const COOLDOWN_MS = 15 * 60_000;
@@ -42,13 +76,14 @@ const coolingUntil = new Map<string, number>();
 /** How many model calls each model answered in this process (reported by the evals). */
 export const modelCallsServed = new Map<string, number>();
 
-async function firstAvailable<T>(chain: Candidate[], call: (m: LanguageModelV2) => PromiseLike<T>): Promise<T> {
+async function firstAvailable<T>(chain: Candidate[], call: (m: LanguageModelV2, isLast: boolean) => PromiseLike<T>): Promise<T> {
   const now = Date.now();
   const ready = chain.filter((c) => (coolingUntil.get(c.name) ?? 0) <= now);
+  const order = ready.length ? ready : chain;
   let lastError: unknown;
-  for (const c of ready.length ? ready : chain) {
+  for (const [i, c] of order.entries()) {
     try {
-      const result = await call(c.model);
+      const result = await call(c.model, i === order.length - 1);
       modelCallsServed.set(c.name, (modelCallsServed.get(c.name) ?? 0) + 1);
       return result;
     } catch (err) {
@@ -73,8 +108,14 @@ export function getModel(): { model: LanguageModelV2; name: string } {
     provider: "twiggy-fallback",
     modelId: chain[0].name,
     supportedUrls: {},
-    doGenerate: (options) => firstAvailable(chain, (m) => m.doGenerate(options)),
-    doStream: (options) => firstAvailable(chain, (m) => m.doStream(options)),
+    doGenerate: (options) =>
+      firstAvailable(chain, (m, isLast) =>
+        withFirstResponseTimeout(options.abortSignal, isLast, (abortSignal) => m.doGenerate({ ...options, abortSignal })),
+      ),
+    doStream: (options) =>
+      firstAvailable(chain, (m, isLast) =>
+        withFirstResponseTimeout(options.abortSignal, isLast, (abortSignal) => m.doStream({ ...options, abortSignal })),
+      ),
   };
   return { model, name: chain.map((c) => c.name).join(" -> ") };
 }

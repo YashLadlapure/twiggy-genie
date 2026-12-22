@@ -11,6 +11,18 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 - **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Eval results:** [evals/RESULTS.md](evals/RESULTS.md)
 
+## Test logins
+
+Sign in on the live app with any of these (password for all: `twiggy-demo`). Each has a different profile, so the diet and allergen rules are easy to see. They are shared demo accounts, so another reviewer may have changed the profile; **Sign up** gives you a private one in a few seconds.
+
+| Email | City | Diet | Allergens | Budget |
+|---|---|---|---|---|
+| `veg@twiggy.test` | Bengaluru | veg | peanut | ₹500 |
+| `jain@twiggy.test` | Mumbai | Jain | dairy | ₹400 |
+| `nonveg@twiggy.test` | Hyderabad | non-veg | shellfish, tree nut | ₹800 |
+
+For MCP clients and automated tests, use a test token instead (see [Getting a token](#getting-a-token-for-mcp-clients-and-the-automated-tests)).
+
 ## What's in it
 
 | Piece | Where | What it does |
@@ -22,20 +34,21 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
 | Tests | `tests/*` | 54 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
-## Requirements covered
+## Feature status
 
-| | Requirement | How |
-|---|---|---|
-| M1 | Auth and profile | Email + password sign-up/login (bcrypt, signed httpOnly session cookie). Profile: address, city, diet (veg, Jain, eggetarian, non-veg), allergens, default budget. Every cart and order has a `user_id`; every query filters by it. |
-| M2 | Commerce API | Search by cuisine, text, diet (automatic), price, rating, spice and **ETA = prep time + distance-based travel time** (haversine at 25 km/h + 5 min handover). Order lifecycle `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` driven by a time-based simulator. Closed restaurants can't take orders. |
-| M3 | MCP server | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, each with Zod input and output schemas. `place_order` only succeeds with a valid, unexpired, unused confirmation id from `preview_order`, for the same user and the same cart. |
-| M4 | Genie agent | Multi-turn edits ("make it two", "swap the paneer for something less spicy"), one clarifying question when the request is ambiguous, always a cart preview and a wait for "yes". |
-| M5 | Guardrails in code | Allergen and diet checks on every add, preview and place; ₹2,000 second confirmation; restaurant text is filtered for injected instructions and can never change the address or skip confirmation. |
-| M6 | Evals | `npm run eval`: see [evals/RESULTS.md](evals/RESULTS.md). |
-| G1 | Streaming + tool trace | Replies stream; each tool call is shown with its input and output. |
-| G2 | Preference memory | Genie sees the user's recent orders ("your usual from …?", "same as last time"). |
-| G3 | Live tracking | Status changes are pushed to the chat over Server-Sent Events. |
-| Bonus | Voice, Hinglish, time-of-day | Speak your order and hear replies (browser speech APIs); Genie replies in Hinglish when you write in it; suggestions change with the time of day. |
+| | Requirement | Status | How |
+|---|---|---|---|
+| M1 | Auth and profile | Done | Email + password sign-up/login (bcrypt, signed httpOnly session cookie). Profile: address, city, diet (veg, Jain, eggetarian, non-veg), allergens, default budget. Every cart and order has a `user_id`; every query filters by it. |
+| M2 | Commerce API | Done | Search by cuisine, text, diet (automatic), price, rating, spice and **ETA = prep time + distance-based travel time** (haversine at 25 km/h + 5 min handover). Order lifecycle `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` driven by a time-based simulator. Closed restaurants can't take orders. |
+| M3 | MCP server | Done | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, each with Zod input and output schemas. `place_order` only succeeds with a valid, unexpired, unused confirmation id from `preview_order`, for the same user and the same cart. |
+| M4 | Genie agent | Done | Multi-turn edits ("make it two", "swap the paneer for something less spicy"), one clarifying question when the request is ambiguous, always a cart preview and a wait for "yes". |
+| M5 | Guardrails in code | Done | Allergen and diet checks on every add, preview and place; ₹2,000 second confirmation; restaurant text is filtered for injected instructions and can never change the address or skip confirmation. |
+| M6 | Evals | Done | `npm run eval`: see [evals/RESULTS.md](evals/RESULTS.md). |
+| G1 | Streaming + tool trace | Done | Replies stream; each tool call is shown with its input and output. |
+| G2 | Preference memory | Done | Genie sees the user's recent orders ("your usual from …?", "same as last time"). |
+| G3 | Live tracking | Done | Status changes are pushed to the chat over Server-Sent Events. |
+| Bonus | Voice, Hinglish, time-of-day | Done | Speak your order and hear replies (browser speech APIs); Genie replies in Hinglish when you write in it; suggestions change with the time of day. |
+| Bonus | Group orders from a shared link | Not built | Left out to keep the time on the mandatory items and their tests. |
 
 ## Getting a token (for MCP clients and the automated tests)
 
@@ -70,6 +83,10 @@ Use it as `Authorization: Bearer <token>` on `POST /mcp`.
   ```
 
 A quick contract check from a shell: `bash scripts/smoke-mcp.sh https://twiggy-genie-seven-amber.vercel.app`.
+
+### Edge cases, checked against the live server
+
+`npx tsx scripts/edge-cases.ts https://twiggy-genie-seven-amber.vercel.app` connects with the official MCP client (which checks every result against the tool's output schema) and runs 67 checks: allergen and diet traps for all four diets, allergens mentioned only in chat, the stated-price and ₹2,000 rules, the over-budget confirmation, all 8 injected restaurant descriptions, closed restaurants, other cities, one restaurant per cart, quantity edits, made-up / reused / stale confirmation ids, one user using another's confirmation id or order, cancelling before and after pickup, and an order running all the way from `PLACED` to `DELIVERED`. Last run on the live deployment: **67 / 67 passed**. Add `--quick` to skip waiting for delivery.
 
 ## Tool reference
 
@@ -113,13 +130,13 @@ npm run typecheck
 
 ## Deploy (all free tiers)
 
-1. **Database:** create a free Postgres on [Neon](https://neon.tech) and copy the pooled connection string.
-2. **Hosting:** import the GitHub repo on [Vercel](https://vercel.com) (Hobby plan). Set these environment variables:
-   - `DATABASE_URL`: the Neon connection string
+1. **Hosting:** import the GitHub repo on [Vercel](https://vercel.com) (Hobby plan).
+2. **Database:** in the Vercel project, *Storage → Create Database → Neon (Free)*. This sets `DATABASE_URL`. Put the functions in the same region as the database (*Settings → Functions*); the live app uses Singapore (`sin1`) for both.
+3. Set the remaining environment variables:
    - `AUTH_SECRET`: a long random string
    - `GOOGLE_GENERATIVE_AI_API_KEY` (or another LLM key)
    - `SIM_SECONDS_PER_MINUTE`: `6` (optional)
-3. Deploy. The schema and catalogue are created on the first request; there is no migration step.
+4. Deploy. The schema and catalogue are created on the first request; there is no migration step.
 
 ## Evals
 
@@ -148,6 +165,7 @@ Of the 6 misses: 2 hit the free-tier daily quota on every model; 2 were a grader
 | "chicken biryani" offered Butter Chicken, then the model searched in loops | "biryani" matched a restaurant's name, "chicken" the dish. Delhi and Pune have no chicken biryani at all. | Dishes whose own name has every word come first; `match_note` tells the model when results are only the closest matches. |
 | Blank replies | Turns used all 10 steps on tool calls, and the small model sometimes returns an empty step. | Last step has tools switched off; an empty step is retried once. |
 | Errors after a few dozen intents | Free-tier daily quota ran out. | Fallback chain of free models (`lib/llm.ts`). |
+| A live chat reply took about 90 s | A busy free model accepted the request and then sat on it; the SDK's own retries added more waiting. | Each model gets 15 s to start answering before the next one takes over; SDK retries are off because the chain already falls back. |
 | Grader marked correct behaviour as a failure | It required the preview in the first turn, but when the dish doesn't exist, offering an alternative first is right. | Grader now checks that a preview came before the order. |
 
 ## Design decisions
@@ -158,3 +176,11 @@ Of the 6 misses: 2 hit the free-tier daily quota on every model; 2 were a grader
 - **Order status is a function of time,** worked out on every read, so the simulator needs no background job.
 - **`is_open` decides whether a restaurant takes orders.** `open_hours` is shown but not enforced, so results don't depend on the time of day a test runs.
 - **Delivery is within the user's city.** A dish from another city is refused with `OUT_OF_AREA`.
+
+## AI usage log
+
+AI tools were allowed for this round, and I used them. How:
+
+- **Coding assistant:** Claude Code. Much of the code was written with it, in small steps from the brief: the Next.js app, the MCP tool schemas, the tests, the eval and edge-case scripts, and debugging (for example, tracing the output-schema mismatch and the slow fallback above).
+- **My part:** setting the requirements and priorities, choosing the approach (confirmation id in code, guardrails in the commerce layer, one MCP server for every client), reviewing and running every change, and testing the live app. Every safety rule has a test, and the live edge-case script checks them on the deployment.
+- **Inside the product:** Genie runs on Google Gemini's free tier (with other free models as fallback). The evals and the edge-case script use the real tools and grade from the database and tool outputs, not from the model's wording.

@@ -24,7 +24,8 @@ async function createDriver(): Promise<Driver> {
   const url = process.env.DATABASE_URL ?? "";
   if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
     const { Pool } = await import("pg");
-    const pool = new Pool({ connectionString: url, max: 5 });
+    // Neon's URLs say sslmode=require, which pg already treats as full certificate checking; saying so silences its warning.
+    const pool = new Pool({ connectionString: url.replace(/sslmode=(require|prefer|verify-ca)\b/, "sslmode=verify-full"), max: 5 });
     return {
       async query(sql, params) {
         const res = await pool.query(sql, params as unknown[]);
@@ -80,6 +81,7 @@ function driver(): Promise<Driver> {
     .then(async (d) => {
       await d.exec(SCHEMA_SQL);
       await seedCatalogue(d);
+      await seedDemoUsers(d);
       return d;
     })
     .catch((err) => {
@@ -98,6 +100,35 @@ export const db: Queryable = { query };
 
 export async function tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T> {
   return (await driver()).tx(fn);
+}
+
+/**
+ * Public demo logins, listed in the README, so reviewers can try Genie without signing up.
+ * Each has a different profile so the diet and allergen rules are easy to see. Created once.
+ */
+export const DEMO_PASSWORD = "twiggy-demo";
+export const DEMO_USERS = [
+  { email: "veg@twiggy.test", name: "Asha (demo)", city: "Bengaluru", address: "12 MG Road, Bengaluru", diet: "veg", allergens: ["peanut"], budget: 500 },
+  { email: "jain@twiggy.test", name: "Rohan (demo)", city: "Mumbai", address: "4 Marine Drive, Mumbai", diet: "jain", allergens: ["dairy"], budget: 400 },
+  { email: "nonveg@twiggy.test", name: "Imran (demo)", city: "Hyderabad", address: "8 Banjara Hills, Hyderabad", diet: "nonveg", allergens: ["shellfish", "tree_nut"], budget: 800 },
+] as const;
+
+async function seedDemoUsers(d: Driver) {
+  const existing = await d.query<{ email: string }>(`SELECT email FROM users WHERE email = ANY($1::text[])`, [
+    DEMO_USERS.map((u) => u.email),
+  ]);
+  const missing = DEMO_USERS.filter((u) => !existing.some((e) => e.email === u.email));
+  if (missing.length === 0) return;
+  const [{ hashPassword }, { cityCentre }] = await Promise.all([import("./auth"), import("./geo")]);
+  const passwordHash = await hashPassword(DEMO_PASSWORD);
+  for (const u of missing) {
+    const { lat, lng } = cityCentre(u.city);
+    await d.query(
+      `INSERT INTO users (email, password_hash, name, address, city, lat, lng, diet, allergens, budget)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (email) DO NOTHING`,
+      [u.email, passwordHash, u.name, u.address, u.city, lat, lng, u.diet, [...u.allergens], u.budget],
+    );
+  }
 }
 
 /** Loads the 120 restaurants and 3,000 dishes once. Ids are kept exactly as in the dataset. */

@@ -166,6 +166,8 @@ export async function runGenieTurn(
     messages,
     tools,
     stopWhen: stepCountIs(MAX_STEPS),
+    // The model chain already moves to the next free model on quota errors; SDK retries would only add waiting.
+    maxRetries: 0,
     // On the last step, tools are switched off so the turn always ends with a reply to the user.
     prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: "none" as const } : undefined),
     temperature: 0.2,
