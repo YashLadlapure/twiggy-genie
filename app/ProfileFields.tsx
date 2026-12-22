@@ -16,15 +16,11 @@ export interface ProfileValues {
 export function ProfileFields({ initial = {} }: { initial?: ProfileValues }) {
   return (
     <>
-      <label>
-        Name
-        <input name="name" defaultValue={initial.name} maxLength={80} />
-      </label>
-      <label>
-        Delivery address
-        <input name="address" defaultValue={initial.address} required minLength={5} maxLength={200} />
-      </label>
       <div className="grid2">
+        <label>
+          Name
+          <input name="name" defaultValue={initial.name} maxLength={80} autoComplete="name" />
+        </label>
         <label>
           City
           <select name="city" defaultValue={initial.city ?? "Bengaluru"}>
@@ -33,6 +29,19 @@ export function ProfileFields({ initial = {} }: { initial?: ProfileValues }) {
             ))}
           </select>
         </label>
+      </div>
+      <label>
+        Delivery address
+        <input
+          name="address"
+          defaultValue={initial.address}
+          required
+          minLength={5}
+          maxLength={200}
+          autoComplete="street-address"
+        />
+      </label>
+      <div className="grid2">
         <label>
           Diet
           <select name="diet" defaultValue={initial.diet ?? "veg"}>
@@ -42,22 +51,22 @@ export function ProfileFields({ initial = {} }: { initial?: ProfileValues }) {
             <option value="nonveg">Non-vegetarian</option>
           </select>
         </label>
+        <label>
+          Usual budget per order (₹)
+          <input name="budget" type="number" min={50} max={100000} defaultValue={initial.budget ?? 500} required />
+        </label>
       </div>
-      <fieldset style={{ border: "1px solid var(--line)", borderRadius: 10 }}>
-        <legend className="small muted">Allergies</legend>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
+      <fieldset>
+        <legend>Allergies</legend>
+        <div className="allergen-grid">
           {ALLERGENS.map((a) => (
-            <label key={a} style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}>
-              <input type="checkbox" name="allergens" value={a} defaultChecked={initial.allergens?.includes(a)} style={{ width: "auto" }} />
+            <label key={a} className="check-chip">
+              <input type="checkbox" name="allergens" value={a} defaultChecked={initial.allergens?.includes(a)} />
               {a.replace("_", " ")}
             </label>
           ))}
         </div>
       </fieldset>
-      <label>
-        Usual budget per order (₹)
-        <input name="budget" type="number" min={50} max={100000} defaultValue={initial.budget ?? 500} required />
-      </label>
     </>
   );
 }

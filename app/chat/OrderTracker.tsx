@@ -34,29 +34,35 @@ export function OrderTracker({ orderId }: { orderId: string }) {
     return () => es.close();
   }, [orderId]);
 
-  const reached = order ? STEPS.indexOf(order.status) : 0;
+  const reached = order ? STEPS.indexOf(order.status) : -1;
+  const cancelled = order?.status === "CANCELLED";
   return (
-    <div className="card" style={{ padding: "0.9rem" }}>
-      <h3>Order {orderId}</h3>
-      {!order ? (
-        <p className="small muted">Connecting…</p>
-      ) : (
-        <>
-          <p className="status" style={{ margin: 0, color: order.status === "CANCELLED" ? "var(--bad)" : undefined }}>
-            {LABEL[order.status] ?? order.status}
-          </p>
-          {order.status !== "CANCELLED" && (
-            <div className="steps" aria-label={`Step ${reached + 1} of ${STEPS.length}`}>
-              {STEPS.map((s, i) => (
-                <span key={s} className={i <= reached ? "done" : ""} />
-              ))}
-            </div>
-          )}
-          <p className="small muted">
-            {order.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")} · ₹{order.total}
-            {order.minutes_remaining > 0 ? ` · about ${order.minutes_remaining} min left` : ""}
-          </p>
-        </>
+    <div className="tracker" aria-live="polite">
+      <div className="tracker-head">
+        <p className={`status ${cancelled ? "cancelled" : order?.status === "DELIVERED" ? "delivered" : ""}`}>
+          {order ? (LABEL[order.status] ?? order.status) : "Connecting…"}
+        </p>
+        <span className="id mono">{orderId}</span>
+      </div>
+      {order && !cancelled && (
+        <div className="timeline">
+          {STEPS.map((s, i) => {
+            // Steps behind the current one are done; the last step is done once reached.
+            const done = i < reached || (i === reached && s === "DELIVERED");
+            return (
+              <div key={s} className={`tl ${done ? "done" : i === reached ? "current" : ""}`}>
+                <i>{done ? "✓" : ""}</i>
+                <span>{LABEL[s]}</span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {order && (
+        <p className="items">
+          {order.items.map((i) => `${i.quantity} × ${i.name}`).join(", ")} · ₹{order.total}
+          {order.minutes_remaining > 0 && !cancelled ? ` · about ${order.minutes_remaining} min left` : ""}
+        </p>
       )}
     </div>
   );
