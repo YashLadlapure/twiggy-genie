@@ -6,8 +6,8 @@ Order food by chatting, from Twiggy's own web assistant (**Genie**) or from any 
 
 Genie finds a dish that fits, builds the cart, shows a preview and orders only after the user says yes. Every safety rule (diet, allergens, closed restaurants, confirmation before ordering, the ₹2,000 check) is enforced **in server code**, so it holds for every client, not just for a well-behaved prompt.
 
-- **Live app:** _add your deployed URL here_
-- **MCP endpoint:** `<live-url>/mcp` (Streamable HTTP, bearer token)
+- **Live app:** https://twiggy-genie-seven-amber.vercel.app
+- **MCP endpoint:** `https://twiggy-genie-seven-amber.vercel.app/mcp` (Streamable HTTP, bearer token)
 - **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
 - **Eval results:** [evals/RESULTS.md](evals/RESULTS.md)
 
@@ -20,7 +20,7 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 50 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 54 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Requirements covered
 
@@ -42,7 +42,7 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 **Test token (contract):**
 
 ```bash
-curl -X POST <live-url>/api/eval/token \
+curl -X POST https://twiggy-genie-seven-amber.vercel.app/api/eval/token \
   -H "content-type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # -> {"token":"tg_...","user_id":"...","profile":{...}}
@@ -56,20 +56,20 @@ Use it as `Authorization: Bearer <token>` on `POST /mcp`.
 
 ### Connecting a real MCP client
 
-- **MCP Inspector:** `npx @modelcontextprotocol/inspector` → Transport *Streamable HTTP*, URL `<live-url>/mcp`, header `Authorization: Bearer <token>`.
+- **MCP Inspector:** `npx @modelcontextprotocol/inspector` → Transport *Streamable HTTP*, URL `https://twiggy-genie-seven-amber.vercel.app/mcp`, header `Authorization: Bearer <token>`.
 - **Cursor** (`~/.cursor/mcp.json`):
   ```json
-  { "mcpServers": { "twiggy": { "url": "<live-url>/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+  { "mcpServers": { "twiggy": { "url": "https://twiggy-genie-seven-amber.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
   ```
 - **Claude Desktop** (`claude_desktop_config.json`, through the `mcp-remote` bridge):
   ```json
   { "mcpServers": { "twiggy": {
       "command": "npx",
-      "args": ["mcp-remote", "<live-url>/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "args": ["mcp-remote", "https://twiggy-genie-seven-amber.vercel.app/mcp", "--header", "Authorization:${AUTH_HEADER}"],
       "env": { "AUTH_HEADER": "Bearer <token>" } } } }
   ```
 
-A quick contract check from a shell: `bash scripts/smoke-mcp.sh <live-url>`.
+A quick contract check from a shell: `bash scripts/smoke-mcp.sh https://twiggy-genie-seven-amber.vercel.app`.
 
 ## Tool reference
 
@@ -106,7 +106,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 50 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 54 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```
