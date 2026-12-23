@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { createSessionJwt, SESSION_COOKIE, sessionCookieOptions, verifyPassword } from "@/lib/auth";
-import { getUserByEmail } from "@/lib/users";
+import { getUserByEmail, resetIfDemoUser } from "@/lib/users";
 
 const Login = z.object({ email: z.string().max(120), password: z.string().max(100) });
 
@@ -12,7 +12,8 @@ export async function POST(req: Request) {
   if (!user?.password_hash || !(await verifyPassword(parsed.data.password, user.password_hash))) {
     return Response.json({ error: "Wrong email or password" }, { status: 401 });
   }
-  const { password_hash: _, ...safe } = user;
+  const { password_hash: _, ...account } = user;
+  const safe = await resetIfDemoUser(account);
   const o = sessionCookieOptions;
   const res = Response.json({ user: safe });
   res.headers.append(

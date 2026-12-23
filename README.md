@@ -13,7 +13,7 @@ Genie finds a dish that fits, builds the cart, shows a preview and orders only a
 
 ## Test logins
 
-Sign in on the live app with any of these (password for all: `twiggy-demo`). Each has a different profile, so the diet and allergen rules are easy to see. They are shared demo accounts, so another reviewer may have changed the profile; **Sign up** gives you a private one in a few seconds.
+Sign in on the live app with any of these (password for all: `twiggy-demo`). Each has a different profile, so the diet and allergen rules are easy to see. Each login resets a demo account to the profile below with an empty cart, so every reviewer starts fresh; **Sign up** gives you a private account.
 
 | Email | City | Diet | Allergens | Budget |
 |---|---|---|---|---|
@@ -32,7 +32,7 @@ For MCP clients and automated tests, use a test token instead (see [Getting a to
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 54 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 57 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Feature status
 
@@ -123,7 +123,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 54 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 57 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```

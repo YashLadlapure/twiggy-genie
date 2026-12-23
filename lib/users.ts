@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { query } from "./db";
+import { DEMO_USERS, query } from "./db";
 import { ALLERGENS, DIETS, normaliseAllergens, type Diet } from "./guardrails";
 import { CITIES, cityCentre, normaliseCity } from "./geo";
 
@@ -94,4 +94,22 @@ export async function updateProfile(userId: string, profile: ProfileInput): Prom
     ],
   );
   return rows[0];
+}
+
+/**
+ * Demo accounts are shared by every reviewer, so each login starts them fresh:
+ * the profile goes back to its seeded values and the cart is emptied. Orders are kept.
+ */
+export async function resetIfDemoUser(user: User): Promise<User> {
+  const demo = DEMO_USERS.find((d) => d.email === user.email);
+  if (!demo) return user;
+  await query(`DELETE FROM cart_items WHERE user_id = $1`, [user.id]);
+  return updateProfile(user.id, {
+    name: demo.name,
+    address: demo.address,
+    city: demo.city,
+    diet: demo.diet,
+    allergens: [...demo.allergens],
+    budget: demo.budget,
+  });
 }
