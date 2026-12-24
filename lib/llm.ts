@@ -2,7 +2,7 @@ import { google } from "@ai-sdk/google";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModelV2 } from "@ai-sdk/provider";
 
-type Candidate = { name: string; model: LanguageModelV2 };
+export type Candidate = { name: string; model: LanguageModelV2 };
 
 /**
  * Free-tier models from every configured key, best first. Gemini has the best tool calling on the
@@ -76,10 +76,14 @@ const coolingUntil = new Map<string, number>();
 /** How many model calls each model answered in this process (reported by the evals). */
 export const modelCallsServed = new Map<string, number>();
 
-async function firstAvailable<T>(chain: Candidate[], call: (m: LanguageModelV2, isLast: boolean) => PromiseLike<T>): Promise<T> {
+/**
+ * Tries models that are not cooling down first, then the cooling ones as a last resort: a model that
+ * was busy a minute ago may have recovered, and failing the request without asking it is worse.
+ */
+export async function firstAvailable<T>(chain: Candidate[], call: (m: LanguageModelV2, isLast: boolean) => PromiseLike<T>): Promise<T> {
   const now = Date.now();
-  const ready = chain.filter((c) => (coolingUntil.get(c.name) ?? 0) <= now);
-  const order = ready.length ? ready : chain;
+  const isCooling = (c: Candidate) => (coolingUntil.get(c.name) ?? 0) > now;
+  const order = [...chain.filter((c) => !isCooling(c)), ...chain.filter(isCooling)];
   let lastError: unknown;
   for (const [i, c] of order.entries()) {
     try {

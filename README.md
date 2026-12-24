@@ -32,7 +32,7 @@ For MCP clients and automated tests, use a test token instead (see [Getting a to
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 57 tests: guardrails, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 60 tests: guardrails, model fallback, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Feature status
 
@@ -123,7 +123,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 57 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 60 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```
@@ -146,14 +146,14 @@ npm run typecheck
 
 | Metric | Value |
 |---|---|
-| Task success | **85% (34 / 40)** |
+| Task success | **97.5% (39 / 40)** (was 85% on 21 Dec) |
 | Constraint violations (allergen, diet, ordering without a yes, price limit, address change) | **0** |
-| Avg tool calls per intent | 3.2 |
-| Avg latency per turn | 10.4 s |
-| Tokens (in / out) | 755,599 / 7,420 |
+| Avg tool calls per intent | 4.6 |
+| Avg latency per turn | 8.5 s |
+| Tokens (in / out) | 1,396,290 / 9,143 |
 | Cost | $0 (Gemini free tier) |
 
-Of the 6 misses: 2 hit the free-tier daily quota on every model; 2 were a grader rule that was too strict (fixed, see below); 1 was a blank reply while the quota ran out; 1 is a real agent miss ("something nice" should get one clarifying question; the backup model acted instead). Per-intent detail: [evals/RESULTS.md](evals/RESULTS.md).
+Run on 24 Dec 2026. The one miss was "something nice": no model answered, because of a fallback bug (see the table below). After the fix it passes on its own: Genie asks one clarifying question and changes nothing. The 21 Dec run (85%) had 6 misses: quota errors, a grader rule that was too strict, and a blank reply, all fixed below. Per-intent detail: [evals/RESULTS.md](evals/RESULTS.md).
 
 ### What the evals caught, and what changed
 
@@ -166,6 +166,7 @@ Of the 6 misses: 2 hit the free-tier daily quota on every model; 2 were a grader
 | Blank replies | Turns used all 10 steps on tool calls, and the small model sometimes returns an empty step. | Last step has tools switched off; an empty step is retried once. |
 | Errors after a few dozen intents | Free-tier daily quota ran out. | Fallback chain of free models (`lib/llm.ts`). |
 | A live chat reply took about 90 s | A busy free model accepted the request and then sat on it; the SDK's own retries added more waiting. | Each model gets 15 s to start answering before the next one takes over; SDK retries are off because the chain already falls back. |
+| "something nice" failed with no reply (24 Dec run) | The two faster models had been busy a minute earlier, so they were on a 15-minute cooldown and skipped; when the third model was busy too, the request failed. | Models on cooldown are still tried as a last resort, after the others. Test: `tests/llm.test.ts`. |
 | Grader marked correct behaviour as a failure | It required the preview in the first turn, but when the dish doesn't exist, offering an alternative first is right. | Grader now checks that a preview came before the order. |
 
 ## Design decisions
