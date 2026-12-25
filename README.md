@@ -30,9 +30,9 @@ For MCP clients and automated tests, use a test token instead (see [Getting a to
 | Twiggy Commerce API | `lib/commerce/*` | Restaurants, menus, carts, orders, ETA, order-status simulator. Seeded from the provided dataset (120 restaurants, 3,000 dishes, ids unchanged). |
 | Twiggy MCP server | `lib/mcp/server.ts`, `app/mcp/route.ts` | 8 tools with typed input and output schemas, per-user bearer auth, stateless Streamable HTTP at `/mcp`. |
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
-| Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate. |
+| Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate, "ask first" gate for requests with no food direction. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 60 tests: guardrails, model fallback, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 65 tests: guardrails, model fallback, ask-before-acting, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Feature status
 
@@ -123,7 +123,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 60 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 65 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```
@@ -167,6 +167,7 @@ Run on 24 Dec 2026. The one miss was "something nice": no model answered, becaus
 | Errors after a few dozen intents | Free-tier daily quota ran out. | Fallback chain of free models (`lib/llm.ts`). |
 | A live chat reply took about 90 s | A busy free model accepted the request and then sat on it; the SDK's own retries added more waiting. | Each model gets 15 s to start answering before the next one takes over; SDK retries are off because the chain already falls back. |
 | "something nice" failed with no reply (24 Dec run) | The two faster models had been busy a minute earlier, so they were on a 15-minute cooldown and skipped; when the third model was busy too, the request failed. | Models on cooldown are still tried as a last resort, after the others. Test: `tests/llm.test.ts`. |
+| "something nice" filled the cart (21 Dec run) | The rule to ask first lived only in the prompt, and the backup model ignored it. | `isVagueFoodRequest` spots a chat that opens with no food direction; for that turn tools are off and cart tools refuse with `ASK_FIRST`. See [ARCHITECTURE.md](ARCHITECTURE.md#how-genie-decides-to-ask-or-act). |
 | Grader marked correct behaviour as a failure | It required the preview in the first turn, but when the dish doesn't exist, offering an alternative first is right. | Grader now checks that a preview came before the order. |
 
 ## Design decisions

@@ -2,7 +2,7 @@ import { stepCountIs, streamText, tool, wrapLanguageModel, type LanguageModel, t
 import { recentOrders, CONFIRMATION_TTL_MINUTES } from "../commerce/orders";
 import { query } from "../db";
 import { nowMs } from "../clock";
-import { HIGH_VALUE_LIMIT, isAffirmative, statedPriceLimit } from "../guardrails";
+import { HIGH_VALUE_LIMIT, isAffirmative, isVagueFoodRequest, statedPriceLimit } from "../guardrails";
 import { getModel } from "../llm";
 import type { User } from "../users";
 import { connectTwiggyMcp } from "./mcpTools";
@@ -136,10 +136,15 @@ export async function runGenieTurn(
   const { tools: mcpTools, close } = await connectTwiggyMcp(user);
   const userText = latestUserText(messages);
 
+  // "Ask, don't act" in code: a chat that opens with no food direction ("something nice") gets one
+  // question. Tools are switched off for the turn, and cart tools refuse if the model calls them anyway.
+  const userMessages = messages.filter((m) => m.role === "user");
+  const askFirst = userMessages.length === 1 && isVagueFoodRequest(userText);
+
   const placeOrder = mcpTools.place_order;
   const previewOrder = mcpTools.preview_order;
   // A price limit the user said in this chat ("under 300") is applied in code, whatever max_total the model passes.
-  const priceLimit = statedPriceLimit(messages.filter((m) => m.role === "user").map(textOf));
+  const priceLimit = statedPriceLimit(userMessages.map(textOf));
   const tools: ToolSet = {
     ...mcpTools,
     preview_order: tool({
@@ -158,6 +163,18 @@ export async function runGenieTurn(
       },
     }),
   };
+  if (askFirst) {
+    for (const name of ["add_to_cart", "preview_order", "place_order"]) {
+      tools[name] = tool({
+        description: tools[name].description,
+        inputSchema: tools[name].inputSchema,
+        execute: async () => ({
+          ok: false,
+          error: { code: "ASK_FIRST", message: "The request has no food direction. Ask the user one short question about what they feel like eating." },
+        }),
+      });
+    }
+  }
 
   const { model, name } = opts.model ? { model: opts.model, name: "test-model" } : getModel();
   const result = streamText({
@@ -169,7 +186,7 @@ export async function runGenieTurn(
     // The model chain already moves to the next free model on quota errors; SDK retries would only add waiting.
     maxRetries: 0,
     // On the last step, tools are switched off so the turn always ends with a reply to the user.
-    prepareStep: ({ stepNumber }) => (stepNumber >= MAX_STEPS - 1 ? { toolChoice: "none" as const } : undefined),
+    prepareStep: ({ stepNumber }) => (askFirst || stepNumber >= MAX_STEPS - 1 ? { toolChoice: "none" as const } : undefined),
     temperature: 0.2,
     onFinish: () => void close(),
     onError: () => void close(),

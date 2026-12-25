@@ -52,13 +52,15 @@ External clients can't be forced to show a preview to a human, but they still ca
 
 ## How Genie decides to ask or act
 
-The rule is in the system prompt and kept simple so it is predictable:
+The rule is in the system prompt and kept simple so it is predictable. The clearest case is also checked in code, because a prompt alone did not hold (see below):
 
 - **Act** when there is any food direction: a dish, cuisine, meal type ("light lunch", "dessert") or a constraint. It picks the best match (rating, then ETA, then price) instead of listing options.
 - **Ask one question** (and change nothing) when there is no food direction at all ("something nice"), when the request refers to something that doesn't exist ("make it two" with an empty cart and no earlier order), or when a quantity is unusually large and unconfirmed.
 - **Always** stop after `preview_order` and ask.
 
 Asking is cheap but annoying, and acting wrongly is costly but recoverable before the preview. So Genie acts on anything specific enough to search, and the preview step catches mistakes before money moves.
+
+**In code:** on 21 Dec the backup model ignored the prompt and filled the cart for "something nice". So `isVagueFoodRequest` (`lib/guardrails.ts`) now spots a chat that opens with no food direction ("something nice", "surprise me", "I'm hungry", "kuch bhi"). For that turn `runGenieTurn` switches tools off, and `add_to_cart`, `preview_order` and `place_order` refuse with `ASK_FIRST` if the model calls them anyway, so the only possible outcome is a question. The pattern is deliberately narrow: one extra word of direction ("something spicy", "anything chinese", "something under 300") and Genie acts as before. The cases that depend on state ("make it two" with an empty cart) stay with the model, which checks `view_cart`. Tests: `tests/agent.test.ts` (a scripted model that tries to add to the cart) and `tests/guardrails.test.ts` (none of the 40 eval intents that should be acted on is matched).
 
 ## Guardrails (M5)
 

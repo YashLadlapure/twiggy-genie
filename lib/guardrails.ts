@@ -115,6 +115,20 @@ export function isAffirmative(message: string): boolean {
   return YES_PATTERN.test(message) && !NO_PATTERN.test(message.replace(/^\s*\S+/, ""));
 }
 
+/**
+ * A request with no food direction at all ("something nice", "surprise me", "I'm hungry"): Genie
+ * should ask one question rather than pick a dish. Anything naming a dish, cuisine, meal, taste,
+ * price or time does not match, so those requests are acted on.
+ */
+const FILLER = String.raw`(?:hey|hi|hello|genie|please|pls|can you|could you|just|i want|i'?d like|i would like|get me|give me|order(?: me)?|bring me)`;
+const NO_DIRECTION = String.raw`(?:something(?: (?:nice|good|tasty|yummy|nice to eat|good to eat))?|anything|surprise me|i'?m (?:so |very )?hungry|feed me|(?:some )?food|khana|kuch (?:bhi|accha)|bhook lagi hai)`;
+const VAGUE_PATTERN = new RegExp(String.raw`^(?:${FILLER}\s+)*${NO_DIRECTION}(?:\s+(?:please|pls|now|today))*$`, "i");
+
+export function isVagueFoodRequest(message: string): boolean {
+  const text = message.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim();
+  return VAGUE_PATTERN.test(text);
+}
+
 // A price limit the user states in words ("under 300", "below ₹350", "₹500 tak"). Time phrases
 // ("within 30 minutes") are skipped. The newest stated limit wins, so a user can raise or lower it.
 const LIMIT_PATTERNS = [

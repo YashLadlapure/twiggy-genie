@@ -132,6 +132,41 @@ describe("Genie place_order gate", () => {
   });
 });
 
+describe("ask before acting", () => {
+  async function cartCount(userId: string) {
+    const [{ n }] = await query<{ n: number }>(`SELECT count(*)::int AS n FROM cart_items WHERE user_id = $1`, [userId]);
+    return n;
+  }
+
+  it("blocks cart changes on a request with no food direction, even if the model tries", async () => {
+    const user = await makeUser({ city: "Bengaluru", diet: "veg" });
+    const history: ModelMessage[] = [];
+    const t1 = await turn(user, history, "something nice", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) }, // the model ignores the prompt
+      { text: "What are you in the mood for?" },
+    ]);
+    expect(t1.some((r) => r.output.ok)).toBe(false);
+    expect(await cartCount(user.id)).toBe(0);
+
+    // Once the user answers the question, Genie acts normally.
+    const t2 = await turn(user, history, "a dosa", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) },
+      { text: "Added a masala dosa." },
+    ]);
+    expect(t2[0].output.ok).toBe(true);
+    expect(await cartCount(user.id)).toBe(1);
+  });
+
+  it("acts straight away when the request names a food direction", async () => {
+    const user = await makeUser({ city: "Bengaluru", diet: "veg" });
+    const t1 = await turn(user, [], "something spicy", [
+      { tool: "add_to_cart", args: () => ({ dish_id: "D0001", quantity: 1 }) },
+      { text: "Added." },
+    ]);
+    expect(t1[0].output.ok).toBe(true);
+  });
+});
+
 describe("empty model replies", () => {
   it("asks the model again when a step ends with no text and no tool call", async () => {
     const user = await makeUser({ city: "Bengaluru" });

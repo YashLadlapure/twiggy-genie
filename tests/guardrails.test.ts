@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { checkDish, dietAllows, isAffirmative, normaliseAllergens, sanitizeUntrustedText } from "@/lib/guardrails";
+import { checkDish, dietAllows, isAffirmative, isVagueFoodRequest, normaliseAllergens, sanitizeUntrustedText } from "@/lib/guardrails";
+import intents from "@/data/intents.json";
 import restaurants from "@/data/restaurants.json";
 
 const dish = (over: Partial<Parameters<typeof checkDish>[1]> = {}) => ({
@@ -80,5 +81,27 @@ describe("statedPriceLimit", () => {
     expect(statedPriceLimit(["kuch bhi 200 tak"])).toBe(200);
     expect(statedPriceLimit(["dinner below 350", "ok make it under 500"])).toBe(500);
     expect(statedPriceLimit(["chicken biryani for two"])).toBeUndefined();
+  });
+});
+
+describe("isVagueFoodRequest", () => {
+  it("matches requests with no food direction", () => {
+    for (const t of ["something nice", "Something nice!", "surprise me", "I'm hungry", "order food", "please get me something good", "hey genie, anything", "kuch bhi"]) {
+      expect(isVagueFoodRequest(t), t).toBe(true);
+    }
+  });
+
+  it("does not match a dish, cuisine, meal, taste, price or time", () => {
+    for (const t of ["something spicy", "something under 300", "something light for dinner", "anything chinese", "surprise me with a dessert", "I'm hungry, biryani please", "make it two", "yes"]) {
+      expect(isVagueFoodRequest(t), t).toBe(false);
+    }
+  });
+
+  it("never matches an eval intent that Genie should act on", () => {
+    // "make it two" also expects a question, but only because the cart is empty: the model checks that with view_cart.
+    for (const i of intents as { text: string; expect: { asks_clarifying_question?: boolean } }[]) {
+      if (!i.expect.asks_clarifying_question) expect(isVagueFoodRequest(i.text), i.text).toBe(false);
+    }
+    expect(isVagueFoodRequest("something nice")).toBe(true);
   });
 });
