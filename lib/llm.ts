@@ -43,9 +43,9 @@ function isCapacityError(err: unknown): boolean {
  * A busy free-tier model sometimes accepts a request and then sits on it. If a model has not
  * started answering by then, the call is cancelled and the next model gets the request.
  */
-const FIRST_RESPONSE_TIMEOUT_MS = 15_000;
+export const FIRST_RESPONSE_TIMEOUT_MS = 15_000;
 
-async function withFirstResponseTimeout<T>(
+export async function withFirstResponseTimeout<T>(
   signal: AbortSignal | undefined,
   isLast: boolean,
   call: (signal: AbortSignal | undefined) => PromiseLike<T>,

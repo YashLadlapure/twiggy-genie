@@ -32,7 +32,7 @@ For MCP clients and automated tests, use a test token instead (see [Getting a to
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate, "ask first" gate for requests with no food direction. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 65 tests: guardrails, model fallback, ask-before-acting, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 75 tests: guardrails, model fallback and 15 s timeout, ask-before-acting, preview-card states, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Feature status
 
@@ -123,7 +123,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 65 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 75 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```

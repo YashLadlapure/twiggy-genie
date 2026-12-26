@@ -8,19 +8,8 @@ import type { User } from "@/lib/users";
 import { ArrowIcon, ClockIcon, MicIcon, PinIcon, SendIcon, SparkIcon, StopIcon } from "../Icons";
 import { CartPanel, type Cart } from "./CartPanel";
 import { OrderTracker } from "./OrderTracker";
+import { trackChat, isToolPart, type PreviewState, type ToolPart } from "./previewStates";
 import { useVoice } from "./useVoice";
-
-interface ToolPart {
-  type: string;
-  toolCallId: string;
-  state: "input-streaming" | "input-available" | "output-available" | "output-error";
-  input?: unknown;
-  output?: Record<string, unknown> & { ok?: boolean };
-  errorText?: string;
-}
-
-/** What became of an order preview: still open, ordered, or replaced by a newer preview. */
-type PreviewState = "active" | "placed" | "replaced";
 
 const TOOL_LABELS: Record<string, string> = {
   search_restaurants: "Searching restaurants",
@@ -49,8 +38,7 @@ function suggestions(): string[] {
   return ["Dinner for two under ₹800", "Biryani, not too spicy", "A dessert under ₹150", "Same as last time"];
 }
 
-const isTool = (p: UIMessage["parts"][number]) => p.type.startsWith("tool-");
-const okOutput = (p: ToolPart) => p.state === "output-available" && p.output?.ok !== false;
+const isTool = (p: UIMessage["parts"][number]) => isToolPart(p);
 
 export function ChatClient({ user }: { user: User }) {
   const { messages, sendMessage, status, error } = useChat({
@@ -76,27 +64,10 @@ export function ChatClient({ user }: { user: User }) {
     if (res.ok) setCart(await res.json());
   }, []);
 
-  // Walk every tool call in order: which orders were placed, and what became of each preview.
-  const { orders, previews, finished } = useMemo(() => {
-    const orders: string[] = [];
-    const previews = new Map<string, PreviewState>();
-    let openPreview: string | null = null;
-    let finished = 0;
-    for (const p of messages.flatMap((m) => m.parts).filter(isTool) as unknown as ToolPart[]) {
-      if (p.state === "output-available") finished++;
-      if (!okOutput(p)) continue;
-      if (p.type === "tool-preview_order") {
-        if (openPreview) previews.set(openPreview, "replaced");
-        previews.set(p.toolCallId, "active");
-        openPreview = p.toolCallId;
-      } else if (p.type === "tool-place_order") {
-        orders.push(String(p.output!.order_id));
-        if (openPreview) previews.set(openPreview, "placed");
-        openPreview = null;
-      }
-    }
-    return { orders, previews, finished };
-  }, [messages]);
+  const { orders, previews, finished } = useMemo(
+    () => trackChat(messages.flatMap((m) => m.parts).filter(isTool) as unknown as ToolPart[]),
+    [messages],
+  );
 
   // Refresh the cart panel whenever a tool finishes.
   useEffect(() => {
@@ -378,6 +349,8 @@ function PreviewCard({
             </>
           ) : state === "placed" ? (
             <span className="done-note ok">✓ Ordered</span>
+          ) : state === "outdated" ? (
+            <span className="done-note">The cart changed after this preview; Genie will show a new one</span>
           ) : (
             <span className="done-note">Replaced by a newer preview</span>
           )}

@@ -1,6 +1,6 @@
 import type { LanguageModelV2 } from "@ai-sdk/provider";
-import { describe, expect, it } from "vitest";
-import { firstAvailable, type Candidate } from "@/lib/llm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FIRST_RESPONSE_TIMEOUT_MS, firstAvailable, withFirstResponseTimeout, type Candidate } from "@/lib/llm";
 
 const busy = Object.assign(new Error("The model is overloaded"), { statusCode: 503 });
 const candidate = (name: string): Candidate => ({ name, model: { modelId: name } as LanguageModelV2 });
@@ -36,5 +36,48 @@ describe("model fallback", () => {
   it("does not hide real errors behind the fallback", async () => {
     const chain = [candidate("a3"), candidate("b3")];
     await expect(firstAvailable(chain, async () => { throw new Error("Invalid tool schema"); })).rejects.toThrow("Invalid tool schema");
+  });
+});
+
+describe("first-response timeout", () => {
+  afterEach(() => vi.useRealTimers());
+  const never = (signal: AbortSignal | undefined) =>
+    new Promise<string>((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)));
+
+  it("gives up on a model that has not answered within 15 s, and cancels its request", async () => {
+    vi.useFakeTimers();
+    let aborted = false;
+    const call = withFirstResponseTimeout(undefined, false, (signal) => {
+      signal?.addEventListener("abort", () => (aborted = true));
+      return never(signal);
+    });
+    const outcome = expect(call).rejects.toMatchObject({ name: "FirstResponseTimeout" });
+    await vi.advanceTimersByTimeAsync(FIRST_RESPONSE_TIMEOUT_MS);
+    await outcome;
+    expect(aborted).toBe(true);
+  });
+
+  it("does not cut off a model that answers in time", async () => {
+    vi.useFakeTimers();
+    const call = withFirstResponseTimeout(undefined, false, () => new Promise<string>((r) => setTimeout(() => r("ok"), 5_000)));
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(call).resolves.toBe("ok");
+  });
+
+  it("lets the last model take as long as it needs", async () => {
+    vi.useFakeTimers();
+    const call = withFirstResponseTimeout(undefined, true, () => new Promise<string>((r) => setTimeout(() => r("slow but fine"), 60_000)));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await expect(call).resolves.toBe("slow but fine");
+  });
+
+  it("a timed-out model hands the request to the next one", async () => {
+    vi.useFakeTimers();
+    const chain = [candidate("slow4"), candidate("fast4")];
+    const call = firstAvailable(chain, (m, isLast) =>
+      withFirstResponseTimeout(undefined, isLast, (signal) => (m.modelId === "slow4" ? never(signal) : Promise.resolve(m.modelId))),
+    );
+    await vi.advanceTimersByTimeAsync(FIRST_RESPONSE_TIMEOUT_MS);
+    await expect(call).resolves.toBe("fast4");
   });
 });
