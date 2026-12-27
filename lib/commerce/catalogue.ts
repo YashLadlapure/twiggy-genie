@@ -1,6 +1,6 @@
 import { db, query, type Queryable } from "../db";
 import { etaMinutes, travelMinutes } from "../geo";
-import { checkDish, sanitizeUntrustedText, type DishFacts } from "../guardrails";
+import { checkDish, dietAllows, sanitizeUntrustedText, type Diet, type DishFacts } from "../guardrails";
 import type { User } from "../users";
 
 export interface RestaurantRow {
@@ -76,6 +76,8 @@ export function restaurantView(r: RestaurantRow, user: User) {
 export interface SearchFilters {
   query?: string;
   cuisine?: string;
+  /** Narrows results to this diet on top of the profile (a non-veg user asking for veg); it can never widen them. */
+  diet?: Diet;
   min_rating?: number;
   max_price?: number;
   max_eta_minutes?: number;
@@ -132,6 +134,7 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
   const nameOnly = qWords.length > 0 && dishes.some((d) => qWords.every((w) => d.name.toLowerCase().includes(w)));
   const dishFiltered =
     qWords.length > 0 ||
+    f.diet !== undefined ||
     f.max_price !== undefined ||
     f.max_eta_minutes !== undefined ||
     f.min_spice !== undefined ||
@@ -158,6 +161,7 @@ export async function searchRestaurants(user: User, f: SearchFilters) {
         excludedForSafety.push({ dish: d.name, restaurant: r.name, reason: safety.reasons.join("; ") });
         continue;
       }
+      if (f.diet && !dietAllows(f.diet, d)) continue;
       if (f.max_price !== undefined && d.price > f.max_price) continue;
       if (f.min_spice !== undefined && d.spice_level < f.min_spice) continue;
       if (f.max_spice !== undefined && d.spice_level > f.max_spice) continue;

@@ -123,6 +123,10 @@ export function buildMcpServer(user: User): McpServer {
       inputSchema: {
         query: z.string().max(100).optional().describe("Dish, cuisine or restaurant words, e.g. 'paneer biryani'"),
         cuisine: z.string().max(40).optional(),
+        diet: z
+          .enum(["veg", "eggetarian", "jain", "nonveg"])
+          .optional()
+          .describe("Only dishes of this diet, e.g. 'veg' when a non-veg user asks for veg. The profile diet always applies too."),
         min_rating: z.number().min(0).max(5).optional(),
         max_price: z.number().int().positive().optional().describe("Maximum price of a single dish, in rupees"),
         max_eta_minutes: z.number().int().positive().optional().describe("Delivery ETA = prep time + travel time"),

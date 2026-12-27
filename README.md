@@ -10,7 +10,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-f97316)
 ![Postgres](https://img.shields.io/badge/Postgres-Neon-4169e1?logo=postgresql&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-75_passing-22c55e)
+![Tests](https://img.shields.io/badge/tests-76_passing-22c55e)
 ![Evals](https://img.shields.io/badge/evals-97.5%25-22c55e)
 ![Cost](https://img.shields.io/badge/running_cost-%E2%82%B90-22c55e)
 
@@ -96,14 +96,14 @@ Genie has no shortcut into the database. It uses the same MCP tools as an outsid
 | Genie web app | `app/chat/*`, `lib/genie/*` | Streaming chat, visible tool-call trace, live cart panel, order preview card, live order tracking (SSE), voice in/out. Uses the same MCP server. |
 | Guardrails | `lib/guardrails.ts`, `lib/commerce/*`, `lib/genie/agent.ts` | Diet, allergens, ₹2,000 re-confirmation, prompt-injection filter, confirmation-id rules, "wait for yes" gate, "ask first" gate for requests with no food direction. |
 | Evals | `scripts/eval.ts`, `evals/` | Runs the sample intents end to end and reports success, violations, tool calls, latency and cost. |
-| Tests | `tests/*` | 75 tests: guardrails, model fallback and 15 s timeout, ask-before-acting, preview-card states, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
+| Tests | `tests/*` | 76 tests: guardrails, model fallback and 15 s timeout, ask-before-acting, preview-card states, commerce rules, confirmation flow, lifecycle, MCP contract over HTTP, every tool's output checked against its schema by a real MCP client, agent gate with a scripted model. |
 
 ## Feature status
 
 | | Requirement | Status | How |
 |---|---|---|---|
 | M1 | Auth and profile | Done | Email + password sign-up/login (bcrypt, signed httpOnly session cookie). Profile: address, city, diet (veg, Jain, eggetarian, non-veg), allergens, default budget. Every cart and order has a `user_id`; every query filters by it. |
-| M2 | Commerce API | Done | Search by cuisine, text, diet (automatic), price, rating, spice and **ETA = prep time + distance-based travel time** (haversine at 25 km/h + 5 min handover). Order lifecycle `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` driven by a time-based simulator. Closed restaurants can't take orders. |
+| M2 | Commerce API | Done | Search by cuisine, text, diet (the profile diet always applies; `diet` narrows further, e.g. veg for a non-veg user), price, rating, spice and **ETA = prep time + distance-based travel time** (haversine at 25 km/h + 5 min handover). Order lifecycle `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` driven by a time-based simulator. Closed restaurants can't take orders. |
 | M3 | MCP server | Done | `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`, each with Zod input and output schemas. `place_order` only succeeds with a valid, unexpired, unused confirmation id from `preview_order`, for the same user and the same cart. |
 | M4 | Genie agent | Done | Multi-turn edits ("make it two", "swap the paneer for something less spicy"), one clarifying question when the request is ambiguous, always a cart preview and a wait for "yes". |
 | M5 | Guardrails in code | Done | Allergen and diet checks on every add, preview and place; ₹2,000 second confirmation; restaurant text is filtered for injected instructions and can never change the address or skip confirmation. |
@@ -160,7 +160,7 @@ A quick contract check from a shell: `bash scripts/smoke-mcp.sh https://twiggy-g
 
 | Tool | Input | Notes |
 |---|---|---|
-| `search_restaurants` | `query`, `cuisine`, `min_rating`, `max_price`, `max_eta_minutes`, `min_spice`, `max_spice`, `extra_allergens`, `include_closed`, `sort_by`, `limit` | Searches the user's city. Dishes the user can't eat are removed and counted in `excluded_for_your_safety`. |
+| `search_restaurants` | `query`, `cuisine`, `diet`, `min_rating`, `max_price`, `max_eta_minutes`, `min_spice`, `max_spice`, `extra_allergens`, `include_closed`, `sort_by`, `limit` | Searches the user's city. Dishes the user can't eat are removed and counted in `excluded_for_your_safety`. |
 | `get_menu` | `restaurant_id`, `extra_allergens` | `dishes` (safe for this user) and `not_suitable_for_you` (with the reason). |
 | `add_to_cart` | `dish_id`, `quantity`, `mode` (`add`/`set`), `replace_cart`, `extra_allergens` | `set` with quantity 0 removes a dish. One restaurant per cart. |
 | `view_cart` | – | Items, total, ETA, budget flags. |
@@ -193,7 +193,7 @@ With no `DATABASE_URL`, the app uses an embedded Postgres (PGlite) in `.data/`, 
 `LLM_MODEL` overrides the model id.
 
 ```bash
-npm test          # 75 tests, no API key needed (in-memory database, scripted model for agent tests)
+npm test          # 76 tests, no API key needed (in-memory database, scripted model for agent tests)
 npm run eval      # sample intents end to end with the real LLM
 npm run typecheck
 ```

@@ -35,6 +35,19 @@ describe("search", () => {
     }
   });
 
+  it("filters by diet on top of the profile, and never widens it", async () => {
+    const nonveg = await makeUser({ city: "Hyderabad", diet: "nonveg" });
+    const all = await searchRestaurants(nonveg, { limit: 20 });
+    expect(all.restaurants.some((r) => r.top_matching_dishes.some((d) => d.veg_type === "nonveg"))).toBe(true);
+    const veg = await searchRestaurants(nonveg, { diet: "veg", limit: 20 });
+    expect(veg.result_count).toBeGreaterThan(0);
+    for (const r of veg.restaurants) for (const d of r.top_matching_dishes) expect(d.veg_type).toBe("veg");
+
+    const vegUser = await makeUser({ city: "Hyderabad", diet: "veg" });
+    const widened = await searchRestaurants(vegUser, { diet: "nonveg", limit: 20 });
+    for (const r of widened.restaurants) for (const d of r.top_matching_dishes) expect(d.veg_type).toBe("veg");
+  });
+
   it("filters by ETA = prep + travel", async () => {
     const user = await makeUser({ city: "Mumbai" });
     const res = await searchRestaurants(user, { max_eta_minutes: 30 });
