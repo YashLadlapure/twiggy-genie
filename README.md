@@ -1,19 +1,34 @@
-# Twiggy Genie
+<div align="center">
 
-Order food by chatting, from Twiggy's own web assistant (**Genie**) or from any MCP-capable assistant (Claude, Cursor, MCP Inspector).
+# 🍛 Twiggy Genie
 
-> "Order something spicy under ₹300 that arrives in 30 minutes, no peanuts, I'm vegetarian."
+**Order food by chatting, from Twiggy's own assistant or from any MCP client.**
+
+[Live app](https://twiggy-genie-seven-amber.vercel.app) · [Architecture](ARCHITECTURE.md) · [Eval results](evals/RESULTS.md) · [Connect Claude or Cursor](#connecting-a-real-mcp-client)
+
+![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=nextdotjs)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white)
+![MCP](https://img.shields.io/badge/MCP-Streamable_HTTP-f97316)
+![Postgres](https://img.shields.io/badge/Postgres-Neon-4169e1?logo=postgresql&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-75_passing-22c55e)
+![Evals](https://img.shields.io/badge/evals-97.5%25-22c55e)
+![Cost](https://img.shields.io/badge/running_cost-%E2%82%B90-22c55e)
+
+<img src="docs/media/order.gif" alt="Asking Genie for something spicy under 300 rupees: it searches, shows a preview, places the order after a yes, and tracking starts" width="820">
+
+*"Something spicy under ₹300 that arrives in 30 minutes, no peanuts." One message, one preview, one yes.*
+
+</div>
+
+---
 
 Genie finds a dish that fits, builds the cart, shows a preview and orders only after the user says yes. Every safety rule (diet, allergens, closed restaurants, confirmation before ordering, the ₹2,000 check) is enforced **in server code**, so it holds for every client, not just for a well-behaved prompt.
 
-- **Live app:** https://twiggy-genie-seven-amber.vercel.app
-- **MCP endpoint:** `https://twiggy-genie-seven-amber.vercel.app/mcp` (Streamable HTTP, bearer token)
-- **Architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
-- **Eval results:** [evals/RESULTS.md](evals/RESULTS.md)
+## Try it in a minute
 
-## Test logins
-
-Sign in on the live app with any of these (password for all: `twiggy-demo`). Each has a different profile, so the diet and allergen rules are easy to see. Each login resets a demo account to the profile below with an empty cart, so every reviewer starts fresh; **Sign up** gives you a private account.
+1. Open the **[live app](https://twiggy-genie-seven-amber.vercel.app)** and pick a demo account on the login page (password for all: `twiggy-demo`).
+2. Ask for food the way you'd text a friend.
+3. Try to break it: ask the Jain account for paneer, or order ₹2,500 of biryani.
 
 | Email | City | Diet | Allergens | Budget |
 |---|---|---|---|---|
@@ -21,7 +36,56 @@ Sign in on the live app with any of these (password for all: `twiggy-demo`). Eac
 | `jain@twiggy.test` | Mumbai | Jain | dairy | ₹400 |
 | `nonveg@twiggy.test` | Hyderabad | non-veg | shellfish, tree nut | ₹800 |
 
-For MCP clients and automated tests, use a test token instead (see [Getting a token](#getting-a-token-for-mcp-clients-and-the-automated-tests)).
+Each login resets that demo account to the profile above with an empty cart, so every reviewer starts fresh. **Sign up** gives you a private account. For MCP clients and automated tests, use a token instead (see [Getting a token](#getting-a-token-for-mcp-clients-and-the-automated-tests)).
+
+## See it work
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**It won't order what you can't eat**
+
+<img src="docs/media/safety.gif" alt="A Jain user with a dairy allergy asks for paneer butter masala and Genie refuses and offers a Jain-friendly dish">
+
+The Jain, no-dairy account asks for paneer butter masala. The commerce layer marks the dish unsafe for this user, so it can't reach the cart, whatever the model says.
+
+</td>
+<td width="50%" valign="top">
+
+**The landing page**
+
+<img src="docs/media/landing.gif" alt="Scrolling through the Twiggy Genie landing page">
+
+What the app does, the three-step flow, and the live numbers from the evals and the edge-case checks.
+
+</td>
+</tr>
+</table>
+
+## How it fits together
+
+```
+ Genie chat (browser)            Claude · Cursor · MCP Inspector
+        │ session cookie                    │ Bearer token
+        ▼                                   ▼
+   /api/chat  ──── same MCP server ────   /mcp
+        └───────────────┬───────────────────┘
+                        ▼
+      8 tools  →  commerce rules + guardrails  →  Postgres
+```
+
+Genie has no shortcut into the database. It uses the same MCP tools as an outside assistant, so every rule below applies to both. Full picture in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+### The rules that live in code, not in the prompt
+
+| | Rule | Where it's enforced |
+|---|---|---|
+| 🔒 | No order without a fresh preview: `place_order` needs a single-use confirmation id tied to this user and this exact cart | `lib/commerce/orders.ts` |
+| 🥜 | Allergens and diet (veg, Jain, eggetarian, non-veg) checked on every add, preview and place | `lib/guardrails.ts`, called from `lib/commerce/*` |
+| 💸 | A second yes above ₹2,000 or above the user's budget; a price the user states ("under 150") caps the preview | `lib/commerce/orders.ts`, `lib/genie/agent.ts` |
+| 🤔 | A vague first message ("something nice") gets one question, and cart tools refuse until the user answers | `lib/genie/agent.ts` |
+| 🧹 | Restaurant text is filtered for injected instructions and can never change the address or skip confirmation | `lib/guardrails.ts` |
 
 ## What's in it
 
@@ -90,6 +154,10 @@ A quick contract check from a shell: `bash scripts/smoke-mcp.sh https://twiggy-g
 
 ## Tool reference
 
+<details>
+<summary>All 8 tools, their inputs and error codes</summary>
+
+
 | Tool | Input | Notes |
 |---|---|---|
 | `search_restaurants` | `query`, `cuisine`, `min_rating`, `max_price`, `max_eta_minutes`, `min_spice`, `max_spice`, `extra_allergens`, `include_closed`, `sort_by`, `limit` | Searches the user's city. Dishes the user can't eat are removed and counted in `excluded_for_your_safety`. |
@@ -102,6 +170,8 @@ A quick contract check from a shell: `bash scripts/smoke-mcp.sh https://twiggy-g
 | `cancel_order` | `order_id` | Allowed until the order is out for delivery. |
 
 Errors come back as MCP tool errors (`isError: true`) with a JSON body `{"error":{"code":"UNSAFE_FOR_USER","message":"..."}}`. Codes: `NOT_FOUND`, `UNSAFE_FOR_USER`, `RESTAURANT_CLOSED`, `OUT_OF_AREA`, `DIFFERENT_RESTAURANT`, `BAD_QUANTITY`, `EMPTY_CART`, `OVER_REQUESTED_BUDGET`, `CONFIRMATION_REQUIRED`, `CONFIRMATION_USED`, `CONFIRMATION_EXPIRED`, `CART_CHANGED`, `HIGH_VALUE_CONFIRMATION_REQUIRED`, `BUDGET_CONFIRMATION_REQUIRED`, `CANNOT_CANCEL`.
+
+</details>
 
 ## Run it locally
 
